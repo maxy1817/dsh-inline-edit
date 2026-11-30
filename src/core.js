@@ -186,16 +186,34 @@ export function createEditCoordinator(api) {
     },
   };
 }
+// Only the current endpoint's explicit rejection codes may release the UI's
+// pending guard. An intermediary response says nothing about a committed edit.
+const CURRENT_REJECTIONS = new Set(['unsupported','subagent','stale','compacted','supplemental','latestOnly',
+  'steeringCurrent','running','notReady','tooLong','imageSize','fileUpload','fileSize','imageModel','totalSize','empty','currentFailed']);
 export function nativeAdapter(ctx) {
-  async function post(path, request, signal) {
+  async function exchange(path, request, signal) {
     const response = await ctx.fileUpload.post({ path, body:new Blob([JSON.stringify(request)],{type:'application/json'}), headers:{'content-type':'application/json'}, signal });
-    const result = JSON.parse(response.body);
-    if (response.status !== 200 || !result.ok) throw new EditError(result.error ?? 'fileRead');
+    return {status:response.status, result:JSON.parse(response.body)};
+  }
+  async function post(path, request, signal) {
+    const {status,result} = await exchange(path,request,signal);
+    if (status !== 200 || result?.ok !== true) throw new EditError(result?.error ?? 'fileRead');
     return result.value;
   }
   return {
     planCurrent(sourceId,seq,signal) { return post('api/dsh-inline-edit/plan',{sourceId,seq,mode:'current'},signal); },
-    editCurrent(request,signal) { return post('api/dsh-inline-edit/current',request,signal); },
+    async editCurrent(request,signal) {
+      let reply;
+      try { reply=await exchange('api/dsh-inline-edit/current',request,signal); }
+      catch { throw new EditError('currentUncertain'); }
+      const {status,result}=reply;
+      if (status===200 && result?.ok===true && result.value?.accepted===true && result.value.sessionId===request.sourceId) {
+        return {sessionId:request.sourceId,accepted:true};
+      }
+      if (status===400 && result?.ok===false && CURRENT_REJECTIONS.has(result.error)) throw new EditError(result.error);
+      if (status===413 && result?.ok===false && result.error==='requestTooLarge') throw new EditError('currentFailed');
+      throw new EditError('currentUncertain');
+    },
     async resolveBoundary(sourceId, seq, signal) {
       try { return (await post('api/dsh-inline-edit/plan', {sourceId,seq}, signal)).atSeq; }
       catch { throw new EditError('failed'); }

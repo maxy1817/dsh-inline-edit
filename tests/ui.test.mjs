@@ -664,6 +664,7 @@ for (const outcome of ['success','rejected','uncertain']) test(`remounted editor
  const props={sessionId:`remount-${outcome}`,mode:'current',latestSeq:3,coordinator:{save:()=>{calls++;return work;}}};
  await mount(props);await click('编辑消息');await type('新内容');await click('发送');
  await mount(props);assert.equal(button('编辑消息').getAttribute('aria-disabled'),'true');
+ assert.equal(!!button('我已检查提交结果'),false,'a live request is still in flight, not an unknown outcome to acknowledge');
  await act(async()=>{if(outcome==='success')finish({sessionId:props.sessionId});else fail({code:outcome==='uncertain'?'currentUncertain':'fileUpload'});});
  assert.equal(button('编辑消息').getAttribute('aria-disabled'),outcome==='uncertain'?'true':'false');
  assert.equal(!!button('我已检查提交结果'),outcome==='uncertain');assert.equal(calls,1);

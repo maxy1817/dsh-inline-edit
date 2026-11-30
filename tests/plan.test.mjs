@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {planEdit,apply,handleReuseRequest} from '../src/index.js';
 import {nativeAdapter,createEditCoordinator} from '../src/core.js';
 const events=[{seq:0,type:'session/start'},{seq:1,type:'turn/start'},{seq:2,type:'step/start'},{seq:3,type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:'old'}]}}];
-function host(){let disposed=0;return {ctx:{sessionQuery:{observeSession:async()=>({events,[Symbol.dispose](){disposed++;}})}},get disposed(){return disposed;}};}
+function host(){let disposed=0;return {ctx:{sessionQuery:{observeSession:async id=>({header:{id},events,[Symbol.dispose](){disposed++;}})}},get disposed(){return disposed;}};}
 test('planEdit returns boundary before turn preamble and always disposes observation',async()=>{
  const h=host();assert.deepEqual(await planEdit(h.ctx,{sourceId:'s',seq:3}),{atSeq:0});assert.equal(h.disposed,1);
  await assert.rejects(planEdit(h.ctx,{sourceId:'s',seq:2}));assert.equal(h.disposed,2);

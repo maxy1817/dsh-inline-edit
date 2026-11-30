@@ -2,7 +2,7 @@
 import z from '@deepseek-ai/schemastery';
 import { z as schema } from 'zod';
 import { planCurrent, editCurrent, recoverCurrent } from './current.js';
-import { EDIT_PROJECTION, LATEST_PROJECTION, foldEdits,foldEligibility,initialEligibility,replacementChain } from './history.js';
+import { EDIT_PROJECTION, LATEST_PROJECTION, foldEdits, foldEligibility, hasLinkedContext, initialEligibility, replacementChain } from './history.js';
 export const name = 'dsh-inline-edit';
 export const inject = ['connection','sessionQuery','agents','attachments','fileUploads','sessionController','sessionProjections','llm'];
 export const Config = z.object({mode:z.union(['branch','current']).default('branch').volatile()});
@@ -11,7 +11,8 @@ const MAX_RETAINED_FILES = 32;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 export function editBoundary(events, seq) {
   const target = events[seq];
-  if (target?.seq !== seq || target.type !== 'user/message' || target.data.source?.kind !== 'user') throw new Error('invalid-message');
+  if (target?.seq !== seq || target.type !== 'user/message' || target.data.source?.kind !== 'user'
+    || hasLinkedContext(events,seq)) throw new Error('invalid-message');
   const chain=replacementChain(events,seq);
   if (chain.length) {
     let cut=Math.min(...chain.map(e=>e.data.source.cutoff));
@@ -33,11 +34,17 @@ export function editBoundary(events, seq) {
   }
   return seq - 1;
 }
+function branchBoundary(observed, {sourceId, seq}) {
+  // SessionQuery owns the source identity; a valid destination does not make a
+  // subagent source editable. Check before inspecting its log or staging files.
+  if (observed.header?.id !== sourceId || observed.header.origin === 'subagent') throw new Error('invalid-branch');
+  return editBoundary(observed.events, seq);
+}
 export async function planEdit(ctx, input) {
   if (!input || typeof input.sourceId !== 'string' || !Number.isSafeInteger(input.seq) || input.seq < 1) throw new Error('invalid-request');
   if (input.mode === 'current') return planCurrent(ctx,input);
   const observed = await ctx.sessionQuery.observeSession(input.sourceId);
-  try { return { atSeq: editBoundary(observed.events, input.seq) }; }
+  try { return { atSeq: branchBoundary(observed, input) }; }
   finally { observed[Symbol.dispose](); }
 }
 function originalFileAt(event, index) {
@@ -64,10 +71,9 @@ export async function forkWithOriginalFiles(ctx, input, signal) {
   signal.throwIfAborted();
   const observed = await ctx.sessionQuery.observeSession(input.sourceId);
   try {
-    const {events} = observed;
-    const atSeq = editBoundary(events, input.seq);
-    if (atSeq !== input.atSeq || observed.header?.origin === 'subagent') throw new Error('invalid-branch');
-    const files = input.indexes.map(index => originalFileAt(events[input.seq], index));
+    const atSeq = branchBoundary(observed, input);
+    if (atSeq !== input.atSeq) throw new Error('invalid-branch');
+    const files = input.indexes.map(index => originalFileAt(observed.events[input.seq], index));
     if (files.reduce((bytes, file) => bytes + file.bytes, 0) > MAX_RETAINED_BYTES) throw new Error('invalid-attachment');
     signal.throwIfAborted();
     // Ordinary rc.5 forks have no durable parent ID. Authorize only the
@@ -99,10 +105,32 @@ export async function reuseOriginalFile(ctx,input,signal) {
     || child.session.header.origin==='subagent') throw new Error('invalid-branch');
   const observed=await ctx.sessionQuery.observeSession(input.sourceId);
   try {
-    const event=observed.events[input.seq];
-    if (child.session.inheritedEventCount !== editBoundary(observed.events, input.seq) + 1) throw new Error('invalid-branch');
-    return await stageOriginalFile(ctx, input.childId, originalFileAt(event, input.index), signal);
+    if (child.session.inheritedEventCount !== branchBoundary(observed, input) + 1) throw new Error('invalid-branch');
+    return await stageOriginalFile(ctx, input.childId, originalFileAt(observed.events[input.seq], input.index), signal);
   } finally { observed[Symbol.dispose](); }
+}
+async function readLimitedJson(reader, limit) {
+  let bytes = Buffer.alloc(0), size = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) return JSON.parse(bytes.toString('utf8', 0, size));
+      const end = size + value.byteLength;
+      if (end > limit) {
+        // A transport cleanup failure cannot turn a known oversize body into a submission.
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      if (end > bytes.length) {
+        // Own the bytes, not a list of arbitrary transport views/backing stores.
+        const next = Buffer.alloc(Math.min(limit, Math.max(4096, bytes.length * 2, end)));
+        bytes.copy(next, 0, 0, size);
+        bytes = next;
+      }
+      bytes.set(value, size);
+      size = end;
+    }
+  } finally { reader.releaseLock(); }
 }
 export async function handleReuseRequest(ctx,request,operation=reuseOriginalFile,limit=4096) {
   const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
@@ -110,16 +138,8 @@ export async function handleReuseRequest(ctx,request,operation=reuseOriginalFile
   if (request.headers.get('content-type')?.split(';')[0].trim()!=='application/json') return reply(415,{ok:false});
   try {
     const reader=request.body?.getReader(); if (!reader) return reply(400,{ok:false});
-    let size=0; const chunks=[];
-    try {
-      while (true) {
-        const {done,value}=await reader.read(); if (done) break;
-        size+=value.byteLength;
-        if (size>limit) { await reader.cancel(); return reply(413,{ok:false}); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const input=await readLimitedJson(reader,limit);
+    if (input===undefined) return reply(413,{ok:false,error:'requestTooLarge'});
     return reply(200,{ok:true,value:await operation(ctx,input,request.signal)});
   } catch(error) { return reply(400,{ok:false,error:error.editCode ?? 'file-reuse-failed'}); }
 }

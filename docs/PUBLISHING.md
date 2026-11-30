@@ -1,8 +1,8 @@
 # 发布到 GitHub 与插件市场
 
-当前版本为 **0.3.1**，安装包为 `dsh-inline-edit-0.3.1.tgz`。源码仓库为 [maxy1817/dsh-inline-edit](https://github.com/maxy1817/dsh-inline-edit)。
+当前版本为 **0.3.2**，安装包为 `dsh-inline-edit-0.3.2.tgz`。源码仓库为 [maxy1817/dsh-inline-edit](https://github.com/maxy1817/dsh-inline-edit)。
 
-0.3.1 在本地通过 353 项自动测试，验证范围见 [验证记录](VALIDATION.md)。每次发布应等待对应 GitHub 检查通过，再发布 Release。npm 发布与市场收录需分别核实。
+0.3.2 在本地通过 367 项自动测试，验证范围见 [验证记录](VALIDATION.md)。每次发布应等待对应 GitHub 检查通过，再发布 Release。npm 发布与市场收录需分别核实。
 
 ## 1. 创建 GitHub 仓库
 
@@ -24,7 +24,7 @@ git init -b main
 git add .
 git status --short
 git diff --cached --stat
-git commit -m "Release v0.3.1"
+git commit -m "Release v0.3.2"
 git remote add origin https://github.com/maxy1817/dsh-inline-edit.git
 git push -u origin main
 ~~~
@@ -58,10 +58,10 @@ package.json 的 engines.dsh 与 dsh-llm peer 使用 `>=0.2.1-rc.3 <0.2.2-0 || >
 
 仓库首页选择 **Releases → Draft a new release**：
 
-- 标签使用 `v0.3.1`，目标选择通过 CI 的发布提交。
-- 标题使用 `dsh-inline-edit v0.3.1`。
-- 说明可根据 CHANGELOG.md 的 0.3.1 条目填写，并保留实际验收范围。
-- 把 `dsh-inline-edit-0.3.1.tgz` 拖到附件区域。
+- 标签使用 `v0.3.2`，目标选择通过 CI 的发布提交。
+- 标题使用 `dsh-inline-edit v0.3.2`。
+- 说明可根据 CHANGELOG.md 的 0.3.2 条目填写，并保留实际验收范围。
+- 把 `dsh-inline-edit-0.3.2.tgz` 拖到附件区域。
 
 核对版本和附件后再点 **Publish release**。发布前修改了任何打包文件，需要重新运行检查并打包，不要上传陈旧安装包。完整源码仓库的常规命令为：
 
@@ -71,12 +71,12 @@ npm run check
 npm pack
 ~~~
 
-npm pack 生成 `dsh-inline-edit-0.3.1.tgz`，并执行 prepack 检查。预构建 .tgz 包含安装所需文件。
+npm pack 生成 `dsh-inline-edit-0.3.2.tgz`，并执行 prepack 检查。预构建 .tgz 包含安装所需文件。
 
 用户下载 Release 附件后，在所在目录安装：
 
 ~~~powershell
-dsh plugin --profile desktop add "./dsh-inline-edit-0.3.1.tgz"
+dsh plugin --profile desktop add "./dsh-inline-edit-0.3.2.tgz"
 ~~~
 
 Web 用户把 desktop 改为 web。找不到 dsh 命令时，使用桌面安装目录中 `resources/runtime/cli/bin/dsh.cmd` 的完整路径。安装后重启 DSH。GitHub 自动生成的 Source code.zip/tar.gz 是源码归档，不等同于预构建插件附件。
@@ -109,7 +109,7 @@ description:
   en: Edit text and attachments in DeepSeek Harness, with branch or latest-main-message regeneration modes.
   zh: 为 DeepSeek Harness 添加消息和附件编辑，可选择新分支或仅最近主消息的当前对话重新生成。
 icon: https://raw.githubusercontent.com/maxy1817/dsh-inline-edit/main/assets/icon-180.png
-tarball: https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.3.1/dsh-inline-edit-0.3.1.tgz
+tarball: https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.3.2/dsh-inline-edit-0.3.2.tgz
 ~~~
 
 必须先实际发布这个 Release 及附件，再提交带该 tarball 地址的条目。通过维护者审查合并后仍需等待索引刷新；不同市场的收录流程不完全相同。

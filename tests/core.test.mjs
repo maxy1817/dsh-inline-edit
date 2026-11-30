@@ -130,6 +130,36 @@ test('plugin disposal between fork and prompt prevents prompt',async()=>{
 test('skills and references are explicitly refused, never silently omitted',()=>{
  const f=fixture();assert.equal(editRestriction({...f.node,data:{...f.node.data,skillNames:['test']}}),'references');
 });
+test('current adapter confirms only explicit acceptance for the requested session',async()=>{
+ const request={sourceId:'source'},signal=new AbortController().signal;
+ const adapter=reply=>nativeAdapter({fileUpload:{post:async()=>({status:200,body:JSON.stringify(reply)})}});
+ assert.deepEqual(await adapter({ok:true,value:{sessionId:'source',accepted:true}}).editCurrent(request,signal),{sessionId:'source',accepted:true});
+ for (const reply of [{ok:true},{ok:true,value:{sessionId:'source'}},{ok:true,value:{sessionId:'source',accepted:false}},
+   {ok:true,value:{sessionId:'other',accepted:true}},{ok:false,error:'stale'}]) {
+   await assert.rejects(adapter(reply).editCurrent(request,signal),{code:'currentUncertain'});
+ }
+});
+test('current submission distinguishes a known host rejection from an ambiguous transport reply',async()=>{
+ const cases=[
+   [{status:400,body:'{"ok":false,"error":"stale"}'},'stale'],
+   [{status:413,body:'{"ok":false,"error":"requestTooLarge"}'},'currentFailed'],
+   [{status:413,body:'{"ok":false}'},'currentUncertain'],
+   [{status:413,body:'{"ok":false,"error":"currentUncertain"}'},'currentUncertain'],
+   [{status:400,body:'{"ok":false,"error":"currentUncertain"}'},'currentUncertain'],
+   [{status:400,body:'{"message":"bad gateway"}'},'currentUncertain'],
+   [{status:400,body:'{"ok":false,"error":"unrecognized"}'},'currentUncertain'],
+   [{status:502,body:'{"ok":false,"error":"stale"}'},'currentUncertain'],
+   [{status:200,body:''},'currentUncertain'],
+   [null,'currentUncertain'],
+ ];
+ for (const [reply,code] of cases) {
+   const f=fixture();let sent=0;
+   const api=nativeAdapter({fileUpload:{post:async()=>{sent++;if (!reply) throw Error('offline');return reply;}}});
+   f.api.planCurrent=async()=>({tail:4});f.api.editCurrent=api.editCurrent;
+   await assert.rejects(f.save({mode:'current',requestId:'request'}),{code,stage:'current'});
+   assert.equal(sent,1,'uncertainty never triggers an automatic retry');
+ }
+});
 test('native adapter uses authenticated carriers and forwards signal',async()=>{
  const calls=[],session={prompt:async(...a)=>{calls.push(a);return {ok:true,value:{accepted:true}};}};
  const ctx={sessions:{using:async(id,opts,fn)=>fn({ready:Promise.resolve({session})}),fork:async request=>{calls.push(request);return 'c';}},

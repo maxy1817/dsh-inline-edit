@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { EDIT_SOURCE, EDIT_NOTICE, editRanges, isHidden, isEditMarker,messageEligibility,replacementChain } from './history.js';
+import { EDIT_SOURCE, EDIT_NOTICE, editRanges, hasLinkedContext, isHidden, isEditMarker, messageEligibility, replacementChain } from './history.js';
 const MAX_ATTACHMENT_COUNT = 32;
 const MAX_CONTENT_PARTS = MAX_ATTACHMENT_COUNT * 2 + 1;
 const fail = code => { const e = new Error(code); e.editCode = code; throw e; };
@@ -15,20 +15,7 @@ export function currentBoundary(session, seq) {
   const eligibility=messageEligibility(events);
   if (eligibility.excluded.includes(seq)) fail('supplemental');
   if (eligibility.latestSeq !== seq) fail('latestOnly');
-  // Mirror Chat's durable-source associations, not its client-only labels:
-  // recalls attach to the immediately preceding event; skills attach to every
-  // direct message in the context-transparent batch before the response.
-  const sourceOf = e => e?.type === 'user/message' ? e.data.source
-    : e?.type === 'developer/message' ? e.data.message.source : undefined;
-  if (sourceOf(events[seq + 1])?.kind === 'session-reference') fail('unsupported');
-  const boundaries = new Set(['assistant/message','tool/result','turn/start','turn/end','step/start','step/end','system/message']);
-  for (const direction of [-1,1]) {
-    for (let i=seq+direction; i>=0 && i<events.length; i+=direction) {
-      const e=events[i];
-      if (boundaries.has(e.type)) break;
-      if (sourceOf(e)?.kind === 'skill-invocation') fail('unsupported');
-    }
-  }
+  if (hasLinkedContext(events,seq)) fail('unsupported');
   let start = seq - 1;
   while (start >= 0 && events[start].type !== 'turn/start') {
     if (['user/message','assistant/message','turn/end','tool/result'].includes(events[start].type)) fail('steeringCurrent');
@@ -118,7 +105,10 @@ export async function editCurrent(ctx, input, requestSignal) {
       if (!Array.isArray(parts) || !parts.length || parts.length>MAX_CONTENT_PARTS) fail('unsupported');
       let chars=0, count=0, total=0, imageBytes=0, imageCount=0;
       const receipts=[], originalIndices=new Set(), proposed=[], uploads=[], originals=[];
-      const model=await ctx.llm.resolveModelInfo(agent.options.provider,agent.options.model);
+      // Newer hosts keep the session's selected model separately from its startup defaults.
+      const selection=typeof agent.model?.current==='function' ? agent.model.current() : agent.options;
+      if (!selection?.provider || !selection.model) fail('notReady');
+      const model=await ctx.llm.resolveModelInfo(selection.provider,selection.model);
       if (!model) fail('notReady');
       // Resolve the complete proposal and all cheap constraints before storage.
       const limits=ctx.attachments.imageLimits;

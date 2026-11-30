@@ -275,9 +275,38 @@ test('normalized image growth cannot exceed final aggregate budget',async()=>{
   f.ctx.attachments.saveImage=async()=>({attachmentId:'expanded',bytes:6,mediaType:'image/png',width:1,height:1});f.input.content=[image('one')];
   await assert.rejects(editCurrent(f.ctx,f.input,signal),e=>e.editCode==='totalSize');assert.equal(calls.batches.length,1);assertUntouched(f,n);
 });
-test('text-only model refuses images before admission',async()=>{
+for (const supportsImages of [false,true]) test('image edit follows the selected session model, not its defaults: '+supportsImages,async()=>{
   const f=fixture(),calls=hostAttachments(f),n=f.session.snapshotEvents().length;
-  f.ctx.llm.resolveModelInfo=async()=>({inputModalities:['text']});f.input.content=[image('one')];
+  const selected={provider:'session-provider',model:'session-model'},routes=[];
+  const visionRoute=supportsImages ? selected : f.agent.options;
+  f.agent.model={current:()=>selected};
+  f.ctx.llm.resolveModelInfo=async(provider,model)=>{
+    routes.push({provider,model});
+    const vision=provider===visionRoute.provider && model===visionRoute.model;
+    return {inputModalities:vision ? ['text','image'] : ['text']};
+  };
+  f.input.content=[image('one')];
+  if (supportsImages) {
+    assert.deepEqual(await editCurrent(f.ctx,f.input,signal),{sessionId:f.agent.id,accepted:true});
+    assert.equal(calls.writes,1);assert.equal(f.agent.inbox.nextTurn[0].content[0].type,'image');
+  } else {
+    await assert.rejects(editCurrent(f.ctx,f.input,signal),e=>e.editCode==='imageModel');
+    assert.equal(calls.batches.length,0);assertUntouched(f,n);
+  }
+  assert.deepEqual(routes,[selected]);
+});
+test('an unresolved selection cannot silently use a different default route',async()=>{
+  const f=fixture(),n=f.session.snapshotEvents().length;f.agent.model={current:()=>undefined};
+  f.ctx.llm.resolveModelInfo=async()=>assert.fail('no model selected');
+  await assert.rejects(editCurrent(f.ctx,f.input,signal),e=>e.editCode==='notReady');assertUntouched(f,n);
+});
+test('legacy host uses its configured model to refuse images before admission',async()=>{
+  const f=fixture(),calls=hostAttachments(f),n=f.session.snapshotEvents().length;
+  f.ctx.llm.resolveModelInfo=async(provider,model)=>{
+    assert.deepEqual({provider,model},f.agent.options);
+    return {inputModalities:['text']};
+  };
+  f.input.content=[image('one')];
   await assert.rejects(editCurrent(f.ctx,f.input,signal),e=>e.editCode==='imageModel');assert.equal(calls.batches.length,0);assertUntouched(f,n);
 });
 
@@ -297,7 +326,8 @@ function withContext(f,sources,{gap=false,afterAnswer=false,developer=false}={})
 }
 for (const developer of [false,true]) for (const kind of ['skill-invocation','session-reference']) test('server rejects durable '+kind+' association in '+(developer?'developer':'user')+' context',async()=>{
   const f=fixture();withContext(f,[{kind,name:'office',references:[{label:'other-session'}]}],{developer});
-  const n=f.session.snapshotEvents().length;
+  const events=f.session.snapshotEvents(),n=events.length;
+  assert.throws(()=>editBoundary(events,f.input.seq),/invalid-message/);
   assert.throws(()=>currentBoundary(f.session,f.input.seq),e=>e.editCode==='unsupported');
   await assert.rejects(editCurrent(f.ctx,f.input,signal),e=>e.editCode==='unsupported');assertUntouched(f,n);
 });
@@ -308,6 +338,7 @@ test('skill association crosses unrelated context and non-node bookkeeping',()=>
 test('recall association requires immediate event adjacency',()=>{
   const f=fixture();withContext(f,[{kind:'session-reference',references:[{label:'other'}]}],{gap:true});
   assert.equal(currentBoundary(f.session,f.input.seq).nodes[0],f.input.seq);
+  assert.ok(editBoundary(f.session.snapshotEvents(),f.input.seq)<f.input.seq);
 });
 test('skill injection after assistant boundary does not associate with earlier input',()=>{
   const f=fixture();withContext(f,[{kind:'skill-invocation',name:'office'}],{afterAnswer:true});

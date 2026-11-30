@@ -157,7 +157,8 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   const [copied, setCopied] = useState(false);
   const [openedChild, setOpenedChild] = useState(null);
   const recoverId=draftState?.recoverId ?? openedChild;
-  const saving=editing && !!draftState?.submitting;
+  // Remounting a virtual row closes its editor, not its in-flight request.
+  const saving=!!draftState?.submitting;
   const uncertain=!!pendingRequest && !saving;
   const editor = useRef(null), picker = useRef(null), pencil = useRef(null), mounted = useRef(true), copyTimer = useRef();
   const initialAttachmentOffset = useRef(null);

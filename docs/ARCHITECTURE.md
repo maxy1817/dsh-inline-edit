@@ -16,7 +16,7 @@ history.js 从会话事件构建 dsh-inline-edit-latest 投影。首次进入 ag
 
 1. sessionController.resolveAgent() 恢复目标 Agent，要求空闲且队列为空。
 2. runMaintenance() 独占维护阶段；核验尾序号、Agent 身份和目标消息仍在当前 surface。
-3. 校验完整文本、原附件、新上传收据和图片能力。异步校验结束前不替换历史。
+3. 校验完整文本、原附件、新上传收据和图片能力。支持 `agent.model.current()` 的宿主按会话下一步实际选中的模型校验；没有该接口的旧版才读取 `agent.options`。异步校验结束前不替换历史。
 4. 同步追加 producer-owned user/message，source.kind=dsh-inline-edit，使用公开 surfaceOp: replace 与准确的 sourceEventSeqs，覆盖目标消息起的旧上下文。
 5. agent.followup() 提交修改后的普通用户消息，提交上传绑定。会话 ID 不变。
 
@@ -24,7 +24,9 @@ history.js 从会话事件构建 dsh-inline-edit-latest 投影。首次进入 ag
 
 0.2.2 通过 replacement.id 与被编辑消息的 ID 精确追溯版本链。重复编辑时，仍在 surface 上的旧编辑标记也纳入替换，避免旧 replacement 文本留在适配器收到的 source 元数据中；同时合并界面隐藏范围。升级前积累的标记也能沿链处理。独立的后续任务不会误匹配前一轮编辑。分支模式沿同一版本链寻找原始 cutoff，并跳过原输入的队列入场事件。
 
-请求 ID 去重仅作用于原 Session。进程中断后 agent/created 检查该 Session 的编辑标记；尚未进入持久队列的替换消息恢复一次。已经入队、提交或被明确取消的输入不重复发起。分支继承的标记不触发恢复。提交状态不确定时，客户端禁止直接再次发送，要求先刷新。
+请求 ID 去重仅作用于原 Session。进程中断后 agent/created 检查该 Session 的编辑标记；尚未进入持久队列的替换消息恢复一次。已经入队、提交或被明确取消的输入不重复发起。分支继承的标记不触发恢复。
+
+当前模式仅在 HTTP 200 且回执同时给出 `ok: true`、`accepted: true` 和原会话 ID 时确认已入队；这不表示模型已生成回答。请求未结束时，滚动或切换会话导致消息重新挂载也不会出现解锁按钮。收到明确拒绝后保留可重试的草稿；断线、回执不完整或会话不匹配时保留提交锁，不自动重发，待用户检查聊天及队列后手动解锁。
 
 恢复和重试还要求标记仍在当前 surface，且之后没有新编辑或其他用户输入（包括入队后尚未消费的消息）。用户已开始新任务时，不再补发过时的编辑请求。
 
@@ -58,7 +60,7 @@ edit-scroll-anchor.js 在打开、取消、正文和附件变化前记录消息�
 
 ## 运行边界
 
-Host 仅在已认证 Connection 注册 plan/current/reuse-file 三个路由。附件索引由原消息确认；上传收据属于目标 Agent；客户端不能读取任意文件路径。请求体限量读取，错误返回短代码，不回传私有路径。
+Host 仅在已认证 Connection 注册 `plan`、`current`、`fork-files`、`reuse-file` 四个路由。分支计划、带附件分支和旧版附件复用均以宿主返回的会话头核实来源 ID、排除子智能体；两种模式均从会话事件识别不能重放的技能上下文和会话引用。附件索引由原消息确认，上传收据属于目标 Agent，客户端不能指定任意本地路径。请求体按实际字节限量读取，不持有传输分片；超限时不执行操作，返回 `413 / requestTooLarge`。错误不回传私有路径。
 
 分支模式保持 native fork + prompt 链路。当前模式不调用 fork，不增加聊天，也不撤销执行过的命令和文件修改。
 

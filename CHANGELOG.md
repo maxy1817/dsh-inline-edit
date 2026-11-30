@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - Reuse original images when editing in a new branch on DSH 0.2.2, preserving their position among text and files.
 - Keep attachments with the selected text when cutting and pasting within the same open editor.
 - Make the first attachment insertion in a text-only draft undoable and restore it at the original position on redo.
+- Keep a current edit locked across message-row remounts while its request is pending. Clear the draft only on explicit acceptance for the same session; keep an ambiguous outcome locked for inspection.
+- Check image support against the session’s selected model, using agent options only on older DSH versions without the selection API.
+- Verify the source session and linked skill or session-reference context on the Host before planning a branch or reusing its files.
+- Read streamed JSON into a bounded byte buffer instead of retaining transport chunks; reject oversized bodies before dispatch.
 
 ## 0.3.1
 
