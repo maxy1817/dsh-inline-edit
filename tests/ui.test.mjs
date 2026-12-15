@@ -91,23 +91,36 @@ async function mount(overrides={}){
  return calls;
 }
 test('history bridge preserves competing message priorities and releases owned slots',async()=>{
- const {SlotCore}=await import('@deepseek-ai/dsh-client-ui-slots');
+ let loaded;
+ const previous=window.__ModuleLoader__;
+ window.__ModuleLoader__={load:definition=>{loaded=definition.factory(require);}};
+ try { vm.runInThisContext(readFileSync(new URL('../node_modules/@deepseek-ai/dsh-client-ui-slots/lib/client.js',import.meta.url),'utf8')); }
+ finally { window.__ModuleLoader__=previous; }
+ const {SlotCore}=loaded;
  const slots=new SlotCore();
  // Both source declarations exist before installation in this registry test.
  slots.inject=(_name,fn)=>fn();
  const Native=()=>null;
  const rootDispose=slots.register({name:'root',children:{'conversation.chat.flow':{kind:'single',scope:'session'}}},Native);
  const flowDispose=slots.register({name:'conversation.chat.flow',children:{'conversation.chat.node':{kind:'keyed',scope:'session'}}},Native);
- slots.register({name:'conversation.chat.node',key:'user'},Native);
- slots.register({name:'conversation.chat.node',key:'user',priority:-10},Native);
+ slots.register({name:'conversation.chat.node',key:'user',children:{
+  'conversation.chat.user.before':{kind:'chain',scope:'session'},
+  'conversation.chat.user-actions':{kind:'list',scope:'session'},
+ }},Native);
+ const Editor=()=>null;
+ slots.register({name:'conversation.chat.node',key:'user',priority:-10},Editor);
+ slots.register({name:'conversation.chat.user-actions',id:'native-user-action'},Native);
  slots.register({name:'conversation.chat.node',key:'turn-process',priority:-1},Native);
- const ctx={slots};const history=client.installHistoryView(ctx);const bridge=client.installNativeNodeBridge(ctx);
+ const ctx={slots};const history=client.installHistoryView(ctx);const bridge=client.installNativeNodeBridge(ctx,Editor);
  assert.equal(slots.entries('dsh-inline-edit.node').length,3);
  assert.deepEqual(slots.entries('dsh-inline-edit.node').map(e=>e.options.priority??0),[-10,-1,0]);
+ assert.equal(slots.entries('dsh-inline-edit.actions.conversation.chat.user-actions')[0].options.id,'native-user-action');
  const late=slots.register({name:'conversation.chat.node',key:'steering',priority:-10},Native);
  await Promise.resolve();assert.equal(slots.entries('dsh-inline-edit.node').length,4);
  late();await Promise.resolve();assert.equal(slots.entries('dsh-inline-edit.node').length,3);
- bridge();history();assert.equal(slots.entries('dsh-inline-edit.node').length,0);flowDispose();rootDispose();
+ bridge();history();assert.equal(slots.entries('dsh-inline-edit.node').length,0);
+ assert.equal(slots.entries('conversation.chat.user-actions').length,1);
+ flowDispose();rootDispose();
 });
 test('native client artifact loads using host module-loader wrapper',()=>{assert.equal(clientArtifact.name,'dsh-inline-edit');assert.equal(typeof clientArtifact.apply,'function');assert.ok(clientArtifact.inject.includes('fileUpload'));});
 
@@ -189,7 +202,8 @@ test('cancel restores both text and original attachments without a save',async()
 });
 test('unsent drafts follow their conversation and message and only reopen on demand',async()=>{
  const calls=[];
- const props={sessionId:'draft-navigation',coordinator:{save:async args=>{calls.push(args);return {childId:'child'};}}};
+ const original={...node,data:{...node.data,messageId:'draft-original'}};
+ const props={node:original,sessionId:'draft-navigation',coordinator:{save:async args=>{calls.push(args);return {childId:'child'};}}};
  const addedFile=new File(['new contents'],'new.csv',{type:'text/csv'});
  const secondFile=new File(['more contents'],'second.csv',{type:'text/csv'});
  async function selectFile(file,offset){
@@ -207,8 +221,9 @@ test('unsent drafts follow their conversation and message and only reopen on dem
  await selectFile(addedFile,2);
  assert.equal(editor().textContent,'保留new.csv未发送的修改');
 
- const otherMessage={...node,data:{...node.data,seq:7}};
- for(const other of [{sessionId:'draft-other-conversation'},{node:otherMessage}]){
+ const otherMessage={...node,data:{...node.data,seq:7,messageId:'draft-other'}};
+ const replacedMessage={...node,data:{...node.data,messageId:'draft-replacement'}};
+ for(const other of [{sessionId:'draft-other-conversation'},{node:otherMessage},{node:replacedMessage}]){
   await mount({...props,...other});
   await click('编辑消息');
   assert.equal(editor().value,'原消息');

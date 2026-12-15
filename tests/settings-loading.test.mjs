@@ -31,7 +31,8 @@ vm.runInThisContext(readFileSync(new URL('../lib/client.js', import.meta.url), '
 const schema = z.object({mode:z.union(['branch','current']).default('branch')}).toJSON();
 const row = (value = {mode:'current'}) => ({ns:'dsh-inline-edit', schema, revision:0, value, base:{mode:'branch'}, user:value});
 const describeResult = (rows = [row()]) => ({ok:true, value:{writable:true, namespaces:rows}});
-const message = {kind:'user', data:{seq:3, time:0, content:[{type:'text', text:'原消息'}]}};
+const message = {kind:'user', data:{seq:3, messageId:'fixture-message', time:0, content:[{type:'text', text:'原消息'}]}};
+const projection = {latestSeq:3, excluded:[]};
 let root;
 const cleanups = [];
 
@@ -42,12 +43,10 @@ function context(describe) {
     events.set(name, callbacks); callbacks.add(callback);
     return () => callbacks.delete(callback);
   };
-  const projection = {latestSeq:3, excluded:[]};
   const ctx = {
     effect: effect => { const dispose = effect(); if (dispose) disposers.push(dispose); },
     on: listen,
     remote: {settings:{describe}, $on:listen},
-    sessions: {binding: () => ({session:{projections:{faceOf:() => ({getSnapshot:() => projection, subscribe:() => () => {}})}}})},
     uiWorkspace: {openSession:() => assert.fail('must not navigate while checking settings')},
     slots: {
       inject(name, register) {
@@ -73,7 +72,7 @@ async function mount(describe) {
   const Settings = host.registrations.find(entry => entry.options.name === 'settings.section').component;
   root = createRoot(document.getElementById('root'));
   await act(async () => root.render(React.createElement(React.Fragment, {},
-    React.createElement(Message, {node:message, sessionId:'settings-fixture', useSession:() => ({openState:'open', running:false}), renderFactorySlot:(_, props) => React.createElement('p', {}, props.content.text)}),
+    React.createElement(Message, {node:message, sessionId:'settings-fixture', useProjection:() => projection, useSession:() => ({openState:'open', running:false}), renderFactorySlot:(_, props) => React.createElement('p', {}, props.content.text)}),
     React.createElement(Settings),
   )));
   return host;

@@ -1,6 +1,6 @@
 {
   "name": "dsh-inline-edit",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "为 DeepSeek Harness 添加原地消息编辑与附件增删，可选择新建分支或在当前对话重新生成。",
   "type": "module",
   "license": "MIT",
@@ -31,8 +31,8 @@
     "编辑消息"
   ],
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.1-rc.3 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "publishConfig": {
     "access": "public"
@@ -63,32 +63,39 @@
     "prepack": "npm run check"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
-    "@deepseek-ai/dsh-client-store": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-client-ui-chat": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-client-ui-settings": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-llm": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-session": "0.2.1-rc.3",
-    "@deepseek-ai/dsh-session-format-catalog": "0.2.1-rc.3",
-    "@deepseek-ai/schemastery": "3.18.5",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-chat": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-format-catalog": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
+    "@deepseek-ai/schemastery": "3.20.0",
     "@lexical/history": "0.49.0",
     "@lexical/plain-text": "0.49.0",
     "@tanstack/react-virtual": "3.14.10",
     "clsx": "2.1.1",
     "esbuild": "0.25.12",
+    "immer": "10.1.1",
     "jsdom": "26.1.0",
     "lexical": "0.49.0",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "semver": "7.7.3",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "zustand": "4.5.7"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0",
-    "@deepseek-ai/schemastery": "~3.18.5 || ~3.19.0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.2 <0.3.1-0",
+    "@deepseek-ai/schemastery": "~3.20.0",
     "zod": "^4.4.3"
   },
   "author": "maxy1817",

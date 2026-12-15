@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {Session} from '@deepseek-ai/dsh-session';
-import {buildForkSeed} from '@deepseek-ai/dsh-session/fork';
+import {buildForkSeed} from '@deepseek-ai/dsh-session';
+import {createSession,restoreSession} from './helpers/session-fixture.mjs';
 import {sessionFormatCatalog as codec} from '@deepseek-ai/dsh-session-format-catalog';
 import {createAssistantMessage, createUserMessage} from '@deepseek-ai/dsh-llm';
 import {createEditCoordinator, MAX_ATTACHMENTS, nativeAdapter, newAttachment, originalAttachments} from '../src/core.js';
@@ -24,7 +24,7 @@ function fixture({
   legacyImageInput = legacyParent,
   targetContent = [text('SUPERSEDED_REQUEST'), firstFile, oldImage, secondFile],
 } = {}) {
-  const source = Session.create('reference-source'), sessions = new Map([[source.id, source]]);
+  const source = createSession('reference-source'), sessions = new Map([[source.id, source]]);
   const calls = {forks:[], prompts:[], uploads:[], reuses:[], imageReads:[], imageInputs:[], plans:0, observations:0, disposals:0, refreshes:0};
   const receipts = new Map(); let serial = 0;
   function addTurn(session, content, answer, queued) {
@@ -54,7 +54,7 @@ function fixture({
   }
   function fork({sessionId, atSeq}) {
     calls.forks.push({sessionId, atSeq});
-    const child = Session.create('reference-child', buildForkSeed(source.snapshotEvents(), atSeq), {
+    const child = createSession('reference-child', buildForkSeed(source.snapshotEvents(), atSeq), {
       ...source.header, id:'reference-child', isSeeded:true, ...(legacyParent ? {parentSession:sessionId} : {}),
     }, atSeq + 1);
     sessions.set(child.id, child);
@@ -192,7 +192,7 @@ function diskRoundtrip(session) {
   const restore = codec.createRestore(JSON.parse(JSON.stringify(codec.encodeCurrentHeader({...session.header, delegationDepth:0}, session.inheritedEventCount))), {recovery:'strict', validation:'current'});
   for (const event of session.snapshotEvents()) restore.decodeRow(JSON.parse(JSON.stringify(codec.encodeCurrentEvent(event))));
   const restored = restore.finish();
-  return Session.fromRestore(session.id, restored.events, restored.header, restored.inheritedEventCount, 'detached');
+  return restoreSession(session.id, restored.events, restored.header, restored.inheritedEventCount);
 }
 
 test('current submission accepts the full attachment limit with text between each file', async () => {

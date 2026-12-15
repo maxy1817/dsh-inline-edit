@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Support DSH 0.3.0-rc.2, Cordis 4.2 and React 19.
+- Identify edits by the original message ID and require up-to-date projections before regenerating in the current conversation.
+- Use the new host chat and settings interfaces while retaining branch editing and attachment handling.
+
 ## 0.3.2
 
 - Reuse original images when editing in a new branch on DSH 0.2.2, preserving their position among text and files.

@@ -30,6 +30,7 @@ export function newAttachment(file, key) {
   return { key, origin:'new', type: IMAGE_TYPES.has(mediaType) ? 'image' : 'file', file, mediaType, name:file.name || 'attachment', size:file.size };
 }
 export function editRestriction(node) {
+  if(node?.data?.source?.principal!==undefined)return 'unsupported';
   if (!['user','steering'].includes(node?.kind) || !Number.isSafeInteger(node.data?.seq) || node.data.seq < 1) return 'unsupported';
   if (!Array.isArray(node.data.content) || !node.data.content.length) return 'unsupported';
   if (node.data.referenceLabels?.length || node.data.skillNames?.length) return 'references';
@@ -114,6 +115,7 @@ export function createEditCoordinator(api) {
       if (text.length > MAX_TEXT_LENGTH) throw new EditError('tooLong');
       validateAttachments(attachments,node.data);
       const ordered = orderedEditContent(parts, text, attachments);
+      const messageId=node.data.messageId;
       if (busy.has(sessionId)) throw new EditError('duplicate');
       busy.add(sessionId); let childId, stage='prepare';
       try {
@@ -121,7 +123,7 @@ export function createEditCoordinator(api) {
           check(); const reason=sessionRestriction(source.getSnapshot()); if (reason) throw new EditError(reason);
           if (mode === 'current') {
             if (node.kind !== 'user') throw new EditError('steeringCurrent');
-            const plan=await api.planCurrent(sessionId,node.data.seq,lifetime.signal);
+            const plan=await api.planCurrent(sessionId,node.data.seq,lifetime.signal,messageId);
             const content=[];
             for (const item of ordered) {
               check();
@@ -135,9 +137,9 @@ export function createEditCoordinator(api) {
               }
             }
             check(); stage='current';
-            return await api.editCurrent({sourceId:sessionId,seq:node.data.seq,tail:plan.tail,requestId,content},lifetime.signal);
+            return await api.editCurrent({sourceId:sessionId,seq:node.data.seq,messageId,tail:plan.tail,requestId,content},lifetime.signal);
           }
-          const atSeq = api.resolveBoundary ? await api.resolveBoundary(sessionId, node.data.seq, lifetime.signal) : node.data.seq - 1;
+          const atSeq = api.resolveBoundary ? await api.resolveBoundary(sessionId, node.data.seq, lifetime.signal,messageId) : node.data.seq - 1;
           if (!Number.isSafeInteger(atSeq) || atSeq < 0 || atSeq >= node.data.seq) throw new EditError('unsupported');
           const prepared=await prepareContent(ordered,source,api,check);
           check(); const latestReason=sessionRestriction(source.getSnapshot()); if (latestReason) throw new EditError(latestReason);
@@ -146,8 +148,8 @@ export function createEditCoordinator(api) {
           const indexes = prepared.filter(item => item.type === 'file' && item.origin === 'original').map(item => item.index);
           let retainedReceipts;
           if (indexes.length && api.forkWithFiles) {
-            const branch = await api.forkWithFiles({sourceId:sessionId, seq:node.data.seq, atSeq, indexes}, lifetime.signal);
-            if (typeof branch?.childId !== 'string' || !branch.childId) throw new EditError('failed');
+            const branch = await api.forkWithFiles({sourceId:sessionId, seq:node.data.seq, messageId, atSeq, indexes}, lifetime.signal);
+            if (typeof branch?.childId !== 'string' || !branch.childId || branch.childId===sessionId) throw new EditError('failed');
             childId = branch.childId;
             stage = 'attachments';
             if (!Array.isArray(branch.receiptIds) || branch.receiptIds.length !== indexes.length
@@ -158,6 +160,7 @@ export function createEditCoordinator(api) {
             await api.refreshSessions(childId);
           } else {
             childId = await api.fork(sessionId,atSeq);
+            if(typeof childId!=='string'||!childId||childId===sessionId){childId=undefined;throw new EditError('failed');}
           }
           check(); stage='open';
           return await api.using(childId,async child => {
@@ -169,7 +172,7 @@ export function createEditCoordinator(api) {
               let receiptId = item.origin === 'original' ? retainedReceipts?.get(item.index) : undefined;
               if (receiptId === undefined) {
                 const receipt = item.origin === 'original'
-                  ? await api.reuseFile({sourceId:sessionId,childId,seq:node.data.seq,index:item.index},lifetime.signal)
+                  ? await api.reuseFile({sourceId:sessionId,childId,seq:node.data.seq,messageId,index:item.index},lifetime.signal)
                   : await api.uploadFile(childId,item.file,lifetime.signal);
                 receiptId = receipt.receiptId;
               }
@@ -201,7 +204,7 @@ export function nativeAdapter(ctx) {
     return result.value;
   }
   return {
-    planCurrent(sourceId,seq,signal) { return post('api/dsh-inline-edit/plan',{sourceId,seq,mode:'current'},signal); },
+    planCurrent(sourceId,seq,signal,messageId) { return post('api/dsh-inline-edit/plan',{sourceId,seq,messageId,mode:'current'},signal); },
     async editCurrent(request,signal) {
       let reply;
       try { reply=await exchange('api/dsh-inline-edit/current',request,signal); }
@@ -214,8 +217,8 @@ export function nativeAdapter(ctx) {
       if (status===413 && result?.ok===false && result.error==='requestTooLarge') throw new EditError('currentFailed');
       throw new EditError('currentUncertain');
     },
-    async resolveBoundary(sourceId, seq, signal) {
-      try { return (await post('api/dsh-inline-edit/plan', {sourceId,seq}, signal)).atSeq; }
+    async resolveBoundary(sourceId, seq, signal,messageId) {
+      try { return (await post('api/dsh-inline-edit/plan', {sourceId,seq,messageId}, signal)).atSeq; }
       catch { throw new EditError('failed'); }
     },
     using(id,operation) { return ctx.sessions.using(id,{source:'controllerOperation'},async reference => operation((await reference.ready).session)); },

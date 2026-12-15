@@ -73,8 +73,8 @@ test('fragmented UTF-8 bodies keep the bytes read and enforce the exact byte lim
   assert.equal(operations,withinLimit?1:0); assert.equal(cancelled,!withinLimit); assert.equal(body.locked,false);
  }
 });
-test('host registers only on authenticated native Connection, under plugin lifetime',()=>{
- let route;apply({inject:()=>{},sessionProjections:{register:()=>()=>{}},on:()=>{},effect:fn=>fn(),connection:{fetch:{register:r=>{route=r;return()=>{};}}}});
+test('host registers only on authenticated native Connection, under plugin lifetime',async()=>{
+ let route;await apply({inject:()=>{},sessionProjections:{register:()=>()=>{}},on:()=>{},effect:fn=>fn(),connection:{fetch:{register:r=>{route=r;return()=>{};}}}});
  assert.equal(route.path,'/api/dsh-inline-edit/reuse-file');assert.deepEqual(route.methods,['POST']);assert.equal(route.requestBody,'streaming');
 });
 test('first human message cuts before turn and inbox preamble, avoiding empty rounds',()=>{

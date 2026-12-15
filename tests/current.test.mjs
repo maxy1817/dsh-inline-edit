@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {Session} from '@deepseek-ai/dsh-session';
-import {buildForkSeed} from '@deepseek-ai/dsh-session/fork';
+import {buildForkSeed} from '@deepseek-ai/dsh-session';
+import {createSession,restoreSession} from './helpers/session-fixture.mjs';
 import {AttachmentStore} from '@deepseek-ai/dsh-attachment';
 import {sessionFormatCatalog as codec} from '@deepseek-ai/dsh-session-format-catalog';
 import {createSystemMessage,createUserMessage,createAssistantMessage,createDeveloperMessage,createToolResultMessage} from '@deepseek-ai/dsh-llm';
 import {editBoundary} from '../src/index.js';
-import {currentBoundary,editCurrent,recoverCurrent} from '../src/current.js';
+import {currentBoundary,editCurrent,recoverCurrent,requireLiveViews} from '../src/current.js';
 import {EDIT_NOTICE,editRanges,isHidden,filterEntries,messageEligibility,isEditMarker} from '../src/history.js';
 import {createEditCoordinator,originalAttachments,newAttachment} from '../src/core.js';
 const signal=new AbortController().signal;
@@ -16,10 +16,10 @@ function diskRoundtrip(session) {
   const restore=codec.createRestore(JSON.parse(JSON.stringify(codec.encodeCurrentHeader({...session.header,delegationDepth:0},session.inheritedEventCount))),{recovery:'strict',validation:'current'});
   for(const event of session.snapshotEvents()) restore.decodeRow(JSON.parse(JSON.stringify(codec.encodeCurrentEvent(event))));
   const restored=restore.finish();
-  return Session.fromRestore(session.id,restored.events,restored.header,restored.inheritedEventCount,'detached');
+  return restoreSession(session.id,restored.events,restored.header,restored.inheritedEventCount);
 }
 function fixture(targetContent,beforeAnswer,targetFailure) {
-  const session=Session.create('same-session'), inbox={nextTurn:[],nextStep:[]};
+  const session=createSession('same-session'), inbox={nextTurn:[],nextStep:[]};
   const add=(turn,content,answer,queued)=>{
     const message=queued ?? createUserMessage({content,source:{kind:'user'}});
     session.append('agent/inbox/spliced',{target:'next-turn',start:0,inserted:[message]});
@@ -69,6 +69,39 @@ test('cached context and later followups exclude replaced text, answers, file an
     assertContext(session,['KEEP','KEEP-ANSWER','NEW','FOLLOWUP'],['OLD','OLD-ANSWER','old-file','old-image']);
   }
 });
+test('a mismatched resolved session cannot receive another session’s edit',async()=>{
+  const f=fixture(), n=f.session.seq;
+  await assert.rejects(editCurrent(f.ctx,{...f.input,sourceId:'wrong'},signal),{editCode:'notReady'});
+  assertUntouched(f,n);
+});
+test('a peer-owned action cannot be rewritten as an owner message',async()=>{
+  const f=fixture();
+  const message=createUserMessage({source:{kind:'user',principal:{kind:'guest'}},content:[txt('PEER')]});
+  const target=f.add(3,message.content,'REPLY',message), n=f.session.seq;
+  await assert.rejects(editCurrent(f.ctx,{...f.input,seq:target.seq,tail:n-1},signal),{editCode:'unsupported'});
+  assert.throws(()=>editBoundary(f.session.snapshotEvents(),target.seq),/invalid-message/);
+  assertUntouched(f,n);
+});
+for(const mode of ['stopped','lagging','unregistered','stale','gone']) {
+  test('a '+mode+' transcript projection blocks the edit before commit',async()=>{
+    const f=fixture(), n=f.session.seq;
+    let calls=0;
+    f.ctx.sessionProjections={getProjections(session,keys){
+      const seq=session.seq-1;
+      const meta=Object.fromEntries(keys.map(key=>[key,{registered:true,error:false,seq}]));
+      const snapshot={asOfSeq:seq,meta,values:Object.fromEntries(keys.map(key=>[key,[]]))};
+      if(++calls===1) return snapshot;
+      if(mode==='stopped') meta[keys[0]].error=true;
+      if(mode==='lagging') meta[keys[1]].seq--;
+      if(mode==='unregistered') meta[keys[0]].registered=false;
+      if(mode==='stale') snapshot.asOfSeq--;
+      if(mode==='gone') delete snapshot.values[keys[0]];
+      return snapshot;
+    }};
+    await assert.rejects(editCurrent(f.ctx,f.input,signal,requireLiveViews),{editCode:'notReady'});
+    assertUntouched(f,n);
+  });
+}
 
 test('repeated edits remove superseded recovery payloads before a later model call and disk replay',async()=>{
   const f=fixture();
@@ -111,7 +144,7 @@ test('branching from a replacement excludes its revision chain and original queu
   const f=fixture();await editCurrent(f.ctx,f.input,signal);
   const edited=consumeReplacement(f,3,'NEW-ANSWER');
   const events=f.session.snapshotEvents(),cut=editBoundary(events,edited.seq);
-  const branch=Session.create('branch-session',buildForkSeed(events,cut),
+  const branch=createSession('branch-session',buildForkSeed(events,cut),
     {...f.session.header,id:'branch-session',isSeeded:true,parentSession:f.session.id},cut+1);
   assertContext(branch,['KEEP','KEEP-ANSWER'],['OLD','NEW','old-file']);
   assert.equal(events[cut].type,'turn/end');
@@ -314,7 +347,7 @@ test('legacy host uses its configured model to refuse images before admission',a
 // through Session.append rather than trusting frontend decoration properties.
 function withContext(f,sources,{gap=false,afterAnswer=false,developer=false}={}) {
   const events=f.session.snapshotEvents(),cut=f.target.seq+1+(afterAnswer?1:0);
-  const s=Session.create(f.session.id);
+  const s=createSession(f.session.id);
   for(const e of events.slice(0,cut)) s.append(e.type,e.data,e.surfaceOp ? {surfaceOp:e.surfaceOp} : undefined);
   if(gap)s.append('agent/inbox/spliced',{target:'next-turn',start:0,inserted:[]});
   for(const source of sources) {
@@ -503,7 +536,7 @@ for (const target of ['next-turn','next-step']) test(target+' input submitted wh
  const f=fixture(),s=f.session;
  // Rebuild a real prefix with the last main turn still open.
  const events=s.snapshotEvents().slice(0,-2);
- const open=Session.create('running-session',events);
+  const open=createSession('running-session',events);
  const supplement=createUserMessage({content:[txt('SUPPLEMENT')],source:{kind:'user'}});
  open.append('agent/inbox/spliced',{target,start:0,inserted:[supplement]});
  if(target==='next-turn') {open.append('step/end',{turn:2,step:1});open.append('turn/end',{turn:2,reason:{kind:'completed'}});open.append('turn/start',{turn:3});open.append('step/start',{turn:3,step:1});}

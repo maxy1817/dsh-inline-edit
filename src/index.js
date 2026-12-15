@@ -1,7 +1,7 @@
 /** Host half: DSH's authenticated Connection, never a separate listener. */
 import z from '@deepseek-ai/schemastery';
 import { z as schema } from 'zod';
-import { planCurrent, editCurrent, recoverCurrent } from './current.js';
+import { planCurrent, editCurrent, recoverCurrent, requireLiveViews } from './current.js';
 import { EDIT_PROJECTION, LATEST_PROJECTION, foldEdits, foldEligibility, hasLinkedContext, initialEligibility, replacementChain } from './history.js';
 export const name = 'dsh-inline-edit';
 export const inject = ['connection','sessionQuery','agents','attachments','fileUploads','sessionController','sessionProjections','llm'];
@@ -11,7 +11,7 @@ const MAX_RETAINED_FILES = 32;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 export function editBoundary(events, seq) {
   const target = events[seq];
-  if (target?.seq !== seq || target.type !== 'user/message' || target.data.source?.kind !== 'user'
+  if (target?.seq !== seq || target.type !== 'user/message' || target.data.source?.kind !== 'user' || target.data.source.principal!==undefined
     || hasLinkedContext(events,seq)) throw new Error('invalid-message');
   const chain=replacementChain(events,seq);
   if (chain.length) {
@@ -34,15 +34,16 @@ export function editBoundary(events, seq) {
   }
   return seq - 1;
 }
-function branchBoundary(observed, {sourceId, seq}) {
+function branchBoundary(observed, {sourceId, seq, messageId}) {
   // SessionQuery owns the source identity; a valid destination does not make a
   // subagent source editable. Check before inspecting its log or staging files.
   if (observed.header?.id !== sourceId || observed.header.origin === 'subagent') throw new Error('invalid-branch');
+  if (messageId!==undefined && observed.events[seq]?.data?.id!==messageId) throw new Error('invalid-branch');
   return editBoundary(observed.events, seq);
 }
-export async function planEdit(ctx, input) {
+export async function planEdit(ctx, input, signal,guard) {
   if (!input || typeof input.sourceId !== 'string' || !Number.isSafeInteger(input.seq) || input.seq < 1) throw new Error('invalid-request');
-  if (input.mode === 'current') return planCurrent(ctx,input);
+  if (input.mode === 'current') return planCurrent(ctx,input,guard);
   const observed = await ctx.sessionQuery.observeSession(input.sourceId);
   try { return { atSeq: branchBoundary(observed, input) }; }
   finally { observed[Symbol.dispose](); }
@@ -143,23 +144,29 @@ export async function handleReuseRequest(ctx,request,operation=reuseOriginalFile
     return reply(200,{ok:true,value:await operation(ctx,input,request.signal)});
   } catch(error) { return reply(400,{ok:false,error:error.editCode ?? 'file-reuse-failed'}); }
 }
-export function apply(ctx) {
-  ctx.on('agent/created',({agent})=>recoverCurrent(agent));
+export async function apply(ctx) {
   ctx.inject(['settings'],child=>child.effect(()=>child.settings.configure({auto:false},ctx.fiber)));
   const ranges=schema.array(schema.object({start:schema.number().int().nonnegative(),end:schema.number().int().nonnegative()}));
-  ctx.effect(()=>ctx.sessionProjections.register({key:EDIT_PROJECTION,stateVersion:1,stateSchema:ranges,
-    init:()=>[],apply:foldEdits,wire:{viewSchema:ranges,view:state=>state}}));
+  // Registration is now fiber-owned and asynchronous. Do not expose an edit
+  // endpoint or recovery handler until both Session data units are ready.
+  await ctx.sessionProjections.register({key:EDIT_PROJECTION,stateVersion:1,stateSchema:ranges,
+    init:()=>[],apply:foldEdits,wire:{viewSchema:ranges,view:state=>state}});
   const seq=schema.number().int().nonnegative();
   const latest=schema.object({latestSeq:seq.nullable(),excluded:schema.array(seq)});
   const eligibility=schema.object({openTurn:seq.nullable(),seenUser:schema.boolean(),admissions:schema.record(schema.string(),schema.boolean()),view:latest});
-  ctx.effect(()=>ctx.sessionProjections.register({key:LATEST_PROJECTION,stateVersion:2,stateSchema:eligibility,init:initialEligibility,
-    apply:foldEligibility,wire:{viewSchema:latest,view:state=>state.view}}));
+  await ctx.sessionProjections.register({key:LATEST_PROJECTION,stateVersion:2,stateSchema:eligibility,init:initialEligibility,
+    apply:foldEligibility,wire:{viewSchema:latest,view:state=>state.view}});
+  ctx.on('agent/created',({agent})=>recoverCurrent(agent,ctx));
+  const identified=operation=>(context,input,signal)=>{
+    if(typeof input?.messageId!=='string'||!input.messageId)throw Object.assign(new Error('stale'),{editCode:'stale'});
+    return operation(context,input,signal,requireLiveViews);
+  };
   ctx.effect(()=>ctx.connection.fetch.register({path:'/api/dsh-inline-edit/current',methods:['POST'],
-    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,editCurrent,30*1024*1024)}));
+    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,identified(editCurrent),30*1024*1024)}));
   ctx.effect(()=>ctx.connection.fetch.register({path:'/api/dsh-inline-edit/plan',methods:['POST'],
-    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,planEdit)}));
+    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,identified(planEdit))}));
   ctx.effect(()=>ctx.connection.fetch.register({path:'/api/dsh-inline-edit/fork-files',methods:['POST'],
-    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,forkWithOriginalFiles)}));
+    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,identified(forkWithOriginalFiles))}));
   ctx.effect(()=>ctx.connection.fetch.register({path:'/api/dsh-inline-edit/reuse-file',methods:['POST'],
-    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request)}));
+    requestBody:'streaming',fetch:request=>handleReuseRequest(ctx,request,identified(reuseOriginalFile))}));
 }

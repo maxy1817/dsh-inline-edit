@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildForkSeed } from '@deepseek-ai/dsh-session/fork';
+import { buildForkSeed } from '@deepseek-ai/dsh-session';
 import { createEditCoordinator, originalAttachments, newAttachment, nativeAdapter, editRestriction } from '../src/core.js';
 const ready=()=>({openState:'open',running:false,pendingSubmissions:[]});
 const text={type:'text',text:'原始问题'};
 const file={type:'file',attachment:{attachmentId:'abc',name:'old.txt',bytes:3}};
 const image={type:'image',attachment:{attachmentId:'img',name:'old.png',mediaType:'image/png',bytes:3}};
 function fixture(content=[text]) {
- const node={kind:'user',data:{seq:3,time:1,content}};
+ const node={kind:'user',data:{seq:3,time:1,messageId:'durable-id',content}};
  const events=[{seq:0,time:1,type:'session/start',data:{}},{seq:1,time:1,type:'user/message',data:{content:[{type:'text',text:'earlier'}]}},{seq:2,time:1,type:'turn/end',data:{}},{seq:3,time:1,type:'user/message',data:{content}},{seq:4,time:1,type:'assistant/message',data:{content:'old answer'}}];
  const before=structuredClone(events), calls=[]; let seeded;
  const api={
@@ -79,7 +79,7 @@ for (const [name,content] of [
   const f=fixture(content);f.api.planCurrent=async()=>({tail:4});
   f.api.editCurrent=async request=>{f.calls.push(['current',request]);return {sessionId:'source'};};
   assert.deepEqual(await f.save({text:draft,mode:'current',requestId:'retry'}),{sessionId:'source'});
-  assert.deepEqual(f.calls,[['current',{sourceId:'source',seq:3,tail:4,requestId:'retry',
+  assert.deepEqual(f.calls,[['current',{sourceId:'source',seq:3,messageId:'durable-id',tail:4,requestId:'retry',
    content:content.map((part,index)=>part.type==='text'?part:{type:'original',index})}]]);
   assert.deepEqual(f.events,f.before);
  });
@@ -91,6 +91,12 @@ test('unchanged attachment retry still rejects a running source',async()=>{
 test('running source is rejected before fork',async()=>{
  const f=fixture();f.api.using=async(_,fn)=>fn({getSnapshot:()=>({...ready(),running:true})});
  await assert.rejects(f.save(),{code:'running'});assert.equal(f.calls.length,0);
+});
+test('a fork response naming the source cannot submit to the original session',async()=>{
+ const f=fixture();
+ f.api.fork=async()=> 'source';
+ await assert.rejects(f.save(),{code:'failed'});
+ assert.equal(f.calls.length,0);
 });
 test('double send makes at most one fork/prompt',async()=>{
  const f=fixture(), coordinator=createEditCoordinator(f.api);let release;

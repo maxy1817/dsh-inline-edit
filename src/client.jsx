@@ -130,7 +130,7 @@ function useCalendarDay() {
   },[]);
   return now;
 }
-export function EditableMessage({ node, sessionId, useSession, renderFactorySlot, loadImage, coordinator, openSession,mode='branch',latestSeq,supplemental=false,settingsReady=true,settingsIssue,evaluateUserText }) {
+export function EditableMessage({ node, sessionId, useSession, renderFactorySlot, renderSlot, renderSlotChain, nativeMessageSlots, loadImage, coordinator, openSession,mode='branch',latestSeq,supplemental=false,settingsReady=true,settingsIssue,evaluateUserText }) {
   const data = node.data;
   const view = useMemo(() => contentView(data), [data]);
   const contentViews = useMemo(() => orderedContentViews(data,view), [data,view]);
@@ -139,10 +139,11 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   const language = document.documentElement.lang || navigator.language;
   const calendarDay = useCalendarDay();
   const t = labels(language);
-  const pending=pendingKey(sessionId,data.seq);
+  const legacyPending=pendingKey(sessionId,data.seq);
+  const pending=data.messageId ? pendingKey(sessionId,`${data.seq}:${data.messageId}`) : legacyPending;
   const subscribe=useCallback(listener=>subscribeEdit(pending,listener),[pending]);
   const readDraft=useCallback(()=>drafts.get(pending) ?? null,[pending]);
-  const readRequest=useCallback(()=>readPending(pending) ?? null,[pending]);
+  const readRequest=useCallback(()=>readPending(pending) ?? readPending(legacyPending) ?? null,[pending,legacyPending]);
   const draftState=useSyncExternalStore(subscribe,readDraft,readDraft);
   const pendingRequest=useSyncExternalStore(subscribe,readRequest,readRequest);
   const [editing, setEditing] = useState(false);
@@ -160,7 +161,7 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   // Remounting a virtual row closes its editor, not its in-flight request.
   const saving=!!draftState?.submitting;
   const uncertain=!!pendingRequest && !saving;
-  const editor = useRef(null), picker = useRef(null), pencil = useRef(null), mounted = useRef(true), copyTimer = useRef();
+  const editor = useRef(null), picker = useRef(null), pencil = useRef(null), mounted = useRef(true), copyTimer = useRef(undefined);
   const initialAttachmentOffset = useRef(null);
   const section = useRef(null), scrollAnchor = useRef(null);
   const restriction = (uncertain?'currentUncertain':null) ?? (!settingsReady?settingsIssue ?? 'settingsLoading':null) ?? editRestriction(node) ?? sessionRestriction(snapshot)
@@ -324,7 +325,8 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   }
   const clock = formatMessageClock(data.time,language,calendarDay);
   const fullClock = formatMessageTimestamp(data.time,language);
-  return <section ref={section} className="dsh-ie" data-dsh-inline-edit="" data-editing={editing || undefined} aria-busy={saving}>
+  return <section ref={section} className="dsh-ie" data-dsh-inline-edit="" data-editing={editing || undefined}
+    data-chat-steering-batch={node.kind==='steering' && data.batchStart ? 'start' : undefined} aria-busy={saving}>
     {editing ? <div className="dsh-ie-editor" onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
       onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); addFiles(event.dataTransfer.files); } }}>
       {attachments.some(item => item.type === 'image') && <ul className="dsh-ie-files" aria-label={t.attachments}>{attachments.filter(item => item.type === 'image').map(item =>
@@ -354,6 +356,7 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
         <button type="button" className="dsh-ie-save" disabled={saving || !!restriction || !!recoverId || uncertain || (!draft.trim() && !attachments.length)} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
       </div></div>
     </div> : <>
+      {nativeMessageSlots && renderSlotChain('conversation.chat.user.before',{source:data.source,kind:node.kind},{fallback:null})}
       {contentViews.map((content,index)=><React.Fragment key={index}>
         {renderFactorySlot('conversation.chat.user.content', {content,loadImage,facts,interactive:true})}
       </React.Fragment>)}
@@ -365,6 +368,7 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
         {hasCopyText && <Tooltip label={copied ? t.copied : t.copyHint} side="bottom" portal maxWidth={280} delayMs={220}>
           <button type="button" className="dsh-ie-icon" aria-label={copied ? t.copied : t.copy} onClick={event => { void copy(); if (event.detail > 0) event.currentTarget.blur(); }}><Icon kind={copied ? 'check' : 'copy'}/></button>
         </Tooltip>}
+        {nativeMessageSlots && data.messageId && renderSlot('conversation.chat.user-actions',{messageId:data.messageId})}
         {!(mode==='current' && supplementalMessage) && <Tooltip label={restriction ? t[restriction] : branchEntry ? t.editInBranch : t.editHint} side="bottom" align={restriction ? 'end' : 'center'} portal maxWidth={280} delayMs={220}>
           <button type="button" ref={pencil} className="dsh-ie-icon" aria-label={branchEntry ? t.editInBranch : t.edit} aria-disabled={!!restriction} aria-description={restriction ? t[restriction] : undefined}
             onClick={beginEdit}><Icon kind="edit"/></button>
@@ -375,6 +379,7 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
     {(error || uncertain) && <div className="dsh-ie-error" role="status">{error || t.currentUncertain}</div>}
     {uncertain && <button type="button" className="dsh-ie-recover" onClick={()=>{
       if (!window.confirm(t.confirmChecked)) return;
+      if (legacyPending!==pending) writePending(legacyPending,null);
       writePending(pending,null);setError(null);setEditing(false);
     }}>{t.checkedOutcome}</button>}
     {recoverId && <button type="button" className="dsh-ie-recover" onClick={() => Promise.resolve(openSession(recoverId)).catch(() => setError(t.branchFailed))}>{t.recover}</button>}
@@ -393,9 +398,13 @@ export function apply(ctx) {
   function Message(props) {
     const state=useSettings(form,describe);
     const evaluateUserText=useMemo(()=>ctx.uiConversation?.userText?.createEvaluator?.(),[]);
-    const latest=ctx.sessions.binding(props.sessionId).session.projections.faceOf(LATEST_PROJECTION);
-    const eligibility=useSyncExternalStore(latest.subscribe,latest.getSnapshot);
-    return <EditableMessage key={`${props.sessionId}:${props.node.data.seq}`} {...props} evaluateUserText={evaluateUserText} settingsReady={!state.issue} settingsIssue={state.issue} latestSeq={eligibility?.latestSeq} supplemental={eligibility?.excluded.includes(props.node.data.seq)} mode={state.value?.mode==='current'?'current':'branch'} coordinator={coordinator} openSession={(id) => ctx.uiWorkspace.openSession(id)}/>;
+    const eligibility=props.useProjection(LATEST_PROJECTION);
+    const {seq,messageId}=props.node.data;
+    const issue=state.issue ?? (typeof messageId!=='string' || !messageId || !Array.isArray(eligibility?.excluded) ? 'notReady' : null);
+    return <EditableMessage key={`${props.sessionId}:${seq}:${messageId ?? ''}`} {...props} evaluateUserText={evaluateUserText}
+      settingsReady={!issue} settingsIssue={issue} latestSeq={eligibility?.latestSeq}
+      supplemental={eligibility?.excluded?.includes(seq)} mode={state.value?.mode==='current'?'current':'branch'}
+      coordinator={coordinator} openSession={(id) => ctx.uiWorkspace.openSession(id)}/>;
   }
   for (const key of ['user', 'steering']) {
     ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
@@ -404,6 +413,6 @@ export function apply(ctx) {
   }
   ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id:'dsh-inline-edit',order:55,
     label:()=>labels(document.documentElement.lang||navigator.language).settingsTitle},()=> <EditSettings form={form} describe={describe}/>));
-  installNativeNodeBridge(ctx);
+  installNativeNodeBridge(ctx,Message);
   installHistoryView(ctx);
 }
