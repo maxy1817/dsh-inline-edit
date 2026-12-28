@@ -11,7 +11,7 @@ import {loadNativeTooltip} from './helpers/native-primitives.mjs';
 // instance cannot inspect or edit this editor's state, and a textarea mock would
 // miss decorator, selection, history and plain-text command integration failures.
 const dom=new JSDOM('<!doctype html><html lang="zh-CN"><body><div id="root"></div></body></html>',{url:'http://localhost',pretendToBeVisual:true});
-for(const key of ['window','document','navigator','Node','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent','InputEvent','CompositionEvent','MutationObserver','Text','DocumentFragment'])Object.defineProperty(globalThis,key,{value:dom.window[key],configurable:true});
+for(const key of ['window','document','navigator','Node','Element','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent','InputEvent','CompositionEvent','MutationObserver','Text','DocumentFragment'])Object.defineProperty(globalThis,key,{value:dom.window[key],configurable:true});
 globalThis.getComputedStyle=dom.window.getComputedStyle.bind(dom.window);
 globalThis.requestAnimationFrame=dom.window.requestAnimationFrame.bind(dom.window);
 globalThis.cancelAnimationFrame=dom.window.cancelAnimationFrame.bind(dom.window);

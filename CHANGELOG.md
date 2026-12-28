@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Support DSH 0.4.0-rc.1 with Cordis 4.3 and Schemastery 3.21. The desktop and marketplace can load the plugin again on this host.
+- Run the existing edit, attachment, settings and session recovery tests against the new DSH packages.
+
 ## 0.4.0
 
 - Support DSH 0.3.0-rc.2, Cordis 4.2 and React 19.

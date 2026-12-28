@@ -9,7 +9,7 @@ import {loadNativeTooltip} from './helpers/native-primitives.mjs';
 import {loadNativeSettings} from './helpers/native-settings.mjs';
 
 const dom = new JSDOM('<!doctype html><html lang="zh-CN"><head></head><body><div id="root"></div></body></html>', {url:'http://localhost', pretendToBeVisual:true});
-for (const key of ['window','document','navigator','Node','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent']) {
+for (const key of ['window','document','navigator','Node','Element','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent']) {
   Object.defineProperty(globalThis, key, {value:dom.window[key], configurable:true});
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;

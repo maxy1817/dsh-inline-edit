@@ -39,18 +39,18 @@ DeepSeek Harness 原生消息编辑插件。点击消息旁的铅笔，在原位
 
 时间沿用原生规则：当天显示时分，其他日期带月日，跨年带年份，跨过午夜自动更新。悬停或用 Tab 聚焦时间可查看完整本地年月日和时分秒。鼠标复制后移开可收起工具栏，键盘复制保留焦点；复制失败仍显示错误。点击不可编辑的铅笔不追加重复文字；提交失败和结果不确定的提示会保留。
 
-**0.4.0** 适配 DSH 0.3.0-rc.2。编辑时使用宿主的消息 ID 识别原消息，提交前校验会话和消息状态。各版本的测试范围见 [验证记录](docs/VALIDATION.md)。
+**0.5.0** 适配 DSH 0.4.0-rc.1。编辑时使用宿主的消息 ID 识别原消息，提交前校验会话和消息状态。各版本的测试范围见 [验证记录](docs/VALIDATION.md)。
 
 ## 安装与升级
 
-本版面向 **DSH 0.3.0-rc.2**。旧版 DSH 0.2.x 请继续使用 [插件 0.3.2](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.3.2)。
+本版面向 **DSH 0.4.0-rc.1**。DSH 0.3.0 请使用 [插件 0.4.0](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.4.0)，DSH 0.2.x 请使用 [插件 0.3.2](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.3.2)。
 
-下载 [0.4.0 安装包](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.4.0/dsh-inline-edit-0.4.0.tgz)。
+下载 [0.5.0 安装包](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.5.0/dsh-inline-edit-0.5.0.tgz)。
 
 在安装包目录执行：
 
 ~~~powershell
-dsh plugin --profile desktop add "./dsh-inline-edit-0.4.0.tgz"
+dsh plugin --profile desktop add "./dsh-inline-edit-0.5.0.tgz"
 ~~~
 
 Web 配置把 desktop 改为 web。找不到 dsh 命令时，使用桌面安装目录下 resources/runtime/cli/bin/dsh.cmd 的完整路径。重新打开 DSH，在设置中选择模式。预构建包无需安装开发依赖。

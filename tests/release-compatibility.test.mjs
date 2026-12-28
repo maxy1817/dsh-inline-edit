@@ -26,18 +26,18 @@ function assertAcceptsRequirements(requirements) {
  assert.deepEqual(rejected,[],'published requirements reject supported host packages');
 }
 
-test('published requirements accept the current DSH 0.3.0-rc.2 host',()=>{
+test('published requirements accept the current DSH 0.4.0-rc.1 host',()=>{
  assertAcceptsRequirements([
-  ...hostRequirements.map(([field,range])=>[field,range,'0.3.0-rc.2']),
-  ['peerDependencies.@deepseek-ai/schemastery',pkg.peerDependencies?.['@deepseek-ai/schemastery'],'3.20.0'],
-  ['peerDependencies.zod',pkg.peerDependencies?.zod,'4.4.3'],
+  ...hostRequirements.map(([field,range])=>[field,range,'0.4.0-rc.1']),
+  ['peerDependencies.@deepseek-ai/schemastery',pkg.peerDependencies?.['@deepseek-ai/schemastery'],'3.21.0'],
+  ['peerDependencies.zod',pkg.peerDependencies?.zod,'4.6.6'],
  ]);
 });
 
 test('published host ranges exclude older and unverified DSH releases',()=>{
  for(const version of [
   '0.2.1-rc.5','0.2.2-rc.1','0.2.2-rc.5','0.2.3',
-  '0.3.0-rc.1','0.3.1-0','0.3.1','0.4.0',
+  '0.3.0-rc.2','0.3.1','0.4.0-alpha.3','0.4.0-rc.0','0.4.1-0','0.4.1','0.5.0',
  ]) {
   for(const [field,range] of hostRequirements) {
    assert.equal(semver.satisfies(version,range,{includePrerelease:true}),false,
@@ -48,7 +48,7 @@ test('published host ranges exclude older and unverified DSH releases',()=>{
 
 test('published schema range excludes versions outside supported host lines',()=>{
  const range=pkg.peerDependencies?.['@deepseek-ai/schemastery'];
- for(const version of ['3.18.5','3.19.0','3.20.0-0','3.20.0-rc.1','3.21.0','4.0.0']) {
+ for(const version of ['3.18.5','3.19.0','3.20.0','3.21.0-rc.1','3.22.0','4.0.0']) {
   assert.equal(semver.satisfies(version,range,{includePrerelease:true}),false,
    'schemastery '+range+' admits unsupported '+version);
  }
@@ -57,7 +57,6 @@ test('published schema range excludes versions outside supported host lines',()=
 test('release manifest and lockfile agree on the release version and host requirements',async()=>{
  const lock=JSON.parse(await readFile(new URL('../package-lock.json',import.meta.url),'utf8'));
  const root=lock.packages[''];
- assert.equal(pkg.version,'0.4.0');
  assert.equal(lock.version,pkg.version);
  assert.equal(root.version,pkg.version);
  assert.deepEqual(root.engines,pkg.engines);

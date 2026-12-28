@@ -8,7 +8,7 @@ import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
 import {loadNativeTooltip} from './helpers/native-primitives.mjs';
 const dom=new JSDOM('<!doctype html><html lang="zh-CN"><head></head><body><div id="root"></div></body></html>',{url:'http://localhost',pretendToBeVisual:true});
-for(const key of ['window','document','navigator','Node','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent','InputEvent','CompositionEvent','MutationObserver','Text','DocumentFragment'])Object.defineProperty(globalThis,key,{value:dom.window[key],configurable:true});
+for(const key of ['window','document','navigator','Node','Element','HTMLElement','HTMLTextAreaElement','Event','KeyboardEvent','InputEvent','CompositionEvent','MutationObserver','Text','DocumentFragment'])Object.defineProperty(globalThis,key,{value:dom.window[key],configurable:true});
 globalThis.getComputedStyle=dom.window.getComputedStyle.bind(dom.window);
 globalThis.requestAnimationFrame=fn=>setTimeout(fn,0);
 globalThis.cancelAnimationFrame=clearTimeout;
