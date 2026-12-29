@@ -24,6 +24,29 @@ function Icon({ kind }) {
   return <Artwork size={16} strokeWidth={1}/>;
 }
 
+function TransferProgress({transfer,t}) {
+  const {phase,name,index,count,loaded,total}=transfer;
+  const percent=loaded!=null && total>0 ? Math.floor(100*loaded/total) : null;
+  const label=phase==='upload' ? t.uploading : phase==='image' ? t.readingImage : phase==='reuse' ? t.reusing : t.sendingMedia;
+  const position=count>1 ? (index ? ' '+index+'/'+count : ' × '+count) : '';
+  return <div className="dsh-ie-transfer">
+    <div className="dsh-ie-transfer-line">
+      <span>{label}{position}</span>
+      {name && <bdi>{name}</bdi>}
+      {percent!=null && <span>{percent===100 ? t.confirming : percent+'%'}</span>}
+    </div>
+    <progress aria-label={[label+position,name].filter(Boolean).join(' ')} max={100} value={percent ?? undefined}
+      aria-valuetext={percent===100?t.confirming:undefined}/>
+  </div>;
+}
+
+function failureText(failure,t,fallback) {
+  const cause=failure.reason ? t[failure.reason] : null;
+  const message=cause || t[failure.code] || fallback;
+  const position=failure.count>1 ? failure.index+'/'+failure.count+' ' : '';
+  return failure.fileName ? position+failure.fileName+' · '+message : message;
+}
+
 function Attachment({ item, loadImage, onRemove, disabled, t }) {
   const [preview, setPreview] = useState(null);
   const [expandedPreview, setExpandedPreview] = useState(null);
@@ -222,7 +245,7 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   }
   function updateDraft(changes) {
     const current=readDraft();
-    if (current) writeDraft(pending,{...current,...changes});
+    if (current) writeDraft(pending,{...current,transferError:null,...changes});
   }
   function cancel(restoreFocus = true) {
     if (readDraft()?.submitting) return;
@@ -250,18 +273,28 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
     const current=original ? initialDraft(data,view.text,targetMode,[]) : saved;
     if (!current.text.trim() && !current.attachments.length) { setError(t.empty); return; }
     const requestId=crypto.randomUUID();
-    const submission={...current,submitting:true};
+    let submission={...current,submitting:true,transferError:null};
+    // Keep progress with the in-flight draft even if this message scrolls out of view.
+    function onProgress(transfer) {
+      if (readDraft()!==submission) return;
+      submission={...submission,transfer};
+      writeDraft(pending,submission);
+    }
     writeDraft(pending,submission);
     if (targetMode==='current') writePending(pending,requestId);
     if (original) setOpenedChild(null);
     setError(null);
     let result;
     try {
-      result=await coordinator.save({sessionId,node,text:current.text,attachments:current.attachments,parts:current.parts,mode:targetMode,requestId});
+      result=await coordinator.save({sessionId,node,text:current.text,attachments:current.attachments,parts:current.parts,mode:targetMode,requestId,onProgress});
     } catch (failure) {
-      if (readDraft()===submission) writeDraft(pending,failure.childId ? {...(saved ?? current),recoverId:failure.childId} : saved);
+      const message=failureText(failure,t,targetMode==='current'?t.currentFailed:t.failed);
+      if (readDraft()===submission) {
+        const restored=failure.childId ? {...(saved ?? current),recoverId:failure.childId} : saved;
+        writeDraft(pending,restored ? {...restored,transferError:failure.fileName?message:null} : null);
+      }
       if (failure.code!=='currentUncertain') writePending(pending,null);
-      if (mounted.current) setError(t[failure.code] ?? (targetMode==='current'?t.currentFailed:t.failed));
+      if (mounted.current) setError(message);
       return;
     }
     if (readDraft()===submission) writeDraft(pending,original ? saved : null);
@@ -295,13 +328,13 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
       }
       setError(null);
     }
-    catch (failure) { setError(t[failure.code] ?? t.failed); }
+    catch (failure) { setError(failureText(failure,t,t.failed)); }
   }
   function changeAttachments(items) {
     const current=readDraft();
     if (!current || current.submitting || recoverId || uncertain) return false;
     try { validateAttachments(items,data); updateDraft({attachments:items}); return true; }
-    catch (failure) { setError(t[failure.code] ?? t.failed); return false; }
+    catch (failure) { setError(failureText(failure,t,t.failed)); return false; }
   }
   function changeLayout(_keys,ordered) {
     const current=readDraft();
@@ -398,7 +431,8 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
         }
       </div>
     </>}
-    {(error || uncertain) && <div className="dsh-ie-error" role="status">{error || t.currentUncertain}</div>}
+    {saving && draftState.transfer && <TransferProgress transfer={draftState.transfer} t={t}/>}
+    {(error || uncertain || draftState?.transferError) && <div className="dsh-ie-error" role="status">{error || (uncertain?t.currentUncertain:draftState.transferError)}</div>}
     {uncertain && <button type="button" className="dsh-ie-recover" onClick={()=>{
       if (!window.confirm(t.confirmChecked)) return;
       if (legacyPending!==pending) writePending(legacyPending,null);

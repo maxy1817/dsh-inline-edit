@@ -8,7 +8,7 @@ Long edit restrictions align with the button's right edge below it, rather than 
 
 Action hints use the concise “Copy,” “Edit” and “Attach files,” while accessible control labels retain their full wording. The latest-message restriction is shorter. Hovering or keyboard-focusing the clock reveals the full local date, year and time including seconds. Pointer copying releases button focus so the action row can hide when the pointer leaves; keyboard copying keeps focus. Clipboard errors remain visible.
 
-**0.6.0** supports DSH 0.4.0-rc.1 and rc.2. Inline edits use the host message ID and verify the session and message state before submitting. See [Validation](docs/VALIDATION.md) for test coverage.
+**0.6.1** supports DSH 0.4.0-rc.1 and rc.2. Inline edits use the host message ID and verify the session and message state before submitting. See [Validation](docs/VALIDATION.md) for test coverage.
 
 Native inline message editing for DeepSeek Harness. Change text, attachments, or both, with Cancel and Send buttons, native icons and theme tokens.
 
@@ -27,10 +27,10 @@ Steering and queued input submitted during generation are excluded, even when la
 
 This release targets **DSH 0.4.0-rc.1 and rc.2**. For DSH 0.3.0, use [plugin 0.4.0](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.4.0). For DSH 0.2.x, use [plugin 0.3.2](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.3.2).
 
-Download the [0.6.0 plugin package](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.6.0/dsh-inline-edit-0.6.0.tgz).
+Download the [0.6.1 plugin package](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.6.1/dsh-inline-edit-0.6.1.tgz).
 
 ~~~sh
-dsh plugin --profile desktop add ./dsh-inline-edit-0.6.0.tgz
+dsh plugin --profile desktop add ./dsh-inline-edit-0.6.1.tgz
 ~~~
 
 Use web instead of desktop for a Web profile. If dsh is not on PATH, use the full path to resources/runtime/cli/bin/dsh.cmd inside the desktop installation. Restart DSH. The plugin is listed in the [awesome-dsh-plugin catalog](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin); marketplace versions follow its tarball URL after an update is merged and the index refreshes. It is not published to npm. Install from a GitHub Release asset or a marketplace.
@@ -44,6 +44,8 @@ dsh plugin --profile desktop remove dsh-inline-edit
 Text-only messages, text with attachments, and attachment-only messages can be resent unchanged in either mode using Send or Enter, after either a failed or successful model run. Shift+Enter inserts a newline; Ctrl/Cmd + Enter still sends, and Esc cancels. IME confirmation and repeated keydown events do not submit. No text changes or attachment replacement are needed. Empty messages, busy sessions and uncertain submissions remain blocked.
 
 Text-only edits retain attachments. Attachment-only edits can add, remove or replace files. Both modes preserve the order of text and attachments when submitting and displaying chat history. Picking, dropping, pasting, IME, shortcuts and duplicate-send protection are supported. Removing attachments does not delete disk originals.
+
+While sending, the editor shows the file name, position and upload percentage for new files. When DSH does not report byte progress, only the current step is shown. After transfer, the editor waits for confirmation. A failed upload keeps the draft and shows the affected file and known cause.
 
 Drafts stay in memory in the current window. After switching back to a chat, reopen the same message editor to restore its text and attachments. Cancel and successful sends clear the draft. Reloading or closing the window also ends draft retention.
 

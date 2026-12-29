@@ -156,7 +156,7 @@ test('rc.5 attachment staging failure keeps the created branch recoverable witho
   const retained = originalAttachments(f.node.data).find(item => item.type === 'file');
   await assert.rejects(createEditCoordinator(f.adapter).save({
     sessionId:f.source.id, node:f.node, text:'改完的文字', attachments:[retained], mode:'branch',
-  }), {code:'fileRead', childId:'reference-child', stage:'attachments'});
+  }), {code:'fileRead', fileName:retained.name, childId:'reference-child', stage:'attachments'});
   assert.ok(f.sessions.has('reference-child'));
   assert.equal(f.calls.prompts.length, 0);
   assert.equal(f.calls.observations, f.calls.disposals);

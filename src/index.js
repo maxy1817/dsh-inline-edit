@@ -96,8 +96,8 @@ export async function forkWithOriginalFiles(ctx, input, signal) {
       sessionId: input.sourceId, atSeq, allowMigration: false,
     });
     if (typeof childId !== 'string' || !childId || childId === input.sourceId) throw new Error('invalid-branch');
+    const receiptIds = [];
     try {
-      const receiptIds = [];
       for (const file of files) {
         const receipt = await stageOriginalFile(ctx, childId, file, signal);
         if (typeof receipt?.receiptId !== 'string' || !receipt.receiptId) throw new Error('invalid-receipt');
@@ -106,7 +106,7 @@ export async function forkWithOriginalFiles(ctx, input, signal) {
       return {childId, receiptIds};
     } catch {
       // The branch already exists. Keep its identity available to the editor.
-      return {childId, error:'fileRead'};
+      return {childId, error:'fileRead', failedIndex:input.indexes[receiptIds.length]};
     }
   } finally { observed[Symbol.dispose](); }
 }

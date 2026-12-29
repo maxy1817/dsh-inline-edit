@@ -722,6 +722,40 @@ test('submission failures and uncertain outcomes stay visible after the notice t
  assert.match(document.body.textContent,/暂时无法确认提交状态/);assert.equal(button('发送').disabled,true);
 });
 
+test('upload progress survives remount and a failed file keeps its reason and editable draft',async()=>{
+ const work=Promise.withResolvers();let report;
+ const props={sessionId:'remounted-upload',mode:'current',latestSeq:3,coordinator:{save:args=>{report=args.onProgress;return work.promise;}}};
+ const file={phase:'upload',index:2,count:3,name:'报告.pdf',total:1000};
+ const progress=()=>document.querySelector('progress');
+ await mount(props);await click('编辑消息');await type('保留草稿');await click('发送');
+ await act(async()=>report({...file,loaded:null}));
+ assert.equal(progress().hasAttribute('value'),false);
+ assert.equal(progress().getAttribute('aria-label'),'正在上传 2/3 报告.pdf');
+ await act(async()=>report({...file,loaded:403}));
+ await mount(props);
+ assert.equal(progress().value,40);assert.match(document.body.textContent,/40%/);
+ await act(async()=>report({...file,loaded:1000}));
+ assert.match(document.body.textContent,/等待确认/);assert.equal(button('编辑消息').getAttribute('aria-disabled'),'true');
+ await act(async()=>work.reject({code:'fileUpload',fileName:file.name,index:2,count:3,reason:'uploadNetwork'}));
+ assert.equal(progress(),null);assert.ok(document.querySelector('.dsh-ie-error').textContent.includes('2/3 报告.pdf · 上传时连接中断'));
+ await click('编辑消息');assert.equal(editor().value,'保留草稿');assert.ok(attachmentToken('old.txt'));
+ assert.equal(button('发送').disabled,false);
+ await act(async()=>report({...file,loaded:1000}));assert.equal(progress(),null);
+});
+
+test('a completed branch upload leaves no progress UI even after a late callback',async()=>{
+ const work=Promise.withResolvers();let report,calls=0;
+ await mount({coordinator:{save:args=>{calls++;report=args.onProgress;return work.promise;}}});
+ await click('编辑消息');await click('发送');
+ const event={phase:'upload',name:'a.zip',index:1,count:1,total:10,loaded:5};
+ await act(async()=>report(event));assert.equal(document.querySelector('progress').value,50);
+ const send=document.querySelector('.dsh-ie-save');assert.equal(send.disabled,true);
+ await act(async()=>send.click());assert.equal(calls,1);
+ await act(async()=>work.resolve({childId:'child'}));
+ await act(async()=>report({...event,loaded:10}));
+ assert.equal(document.querySelector('progress'),null);assert.equal(editor(),null);
+});
+
 test('malformed attachments do not crash message rendering and cannot be edited',async()=>{
  for(const content of [[{type:'file'}],[null],null,[{type:'image',attachment:{attachmentId:'bad',bytes:-1}}]]){
   await mount({node:{kind:'user',data:{seq:3,content}}});await click('编辑消息');assert.equal(editor(),null);assert.match(button('编辑消息').getAttribute('aria-description'),/暂不支持/);

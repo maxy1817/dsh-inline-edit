@@ -1,4 +1,5 @@
 /** Native message editing. Source logs are never mutated. */
+import {fileLabel,trackTransfer,uploadFailure} from './transfer.js';
 export const MAX_TEXT_LENGTH = 200_000;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -58,7 +59,7 @@ export function validateAttachments(attachments, data) {
       const block = data.content[item.index];
       if (block?.type !== item.type || block.attachment?.attachmentId !== item.ref?.attachmentId || block.attachment?.name !== item.ref?.name || block.attachment?.bytes !== item.size) throw new EditError('unsupported');
     } else if (item.origin !== 'new' || item.file?.size !== item.size || typeof item.file.arrayBuffer !== 'function') throw new EditError('unsupported');
-    if (item.size > MAX_FILE_BYTES) throw new EditError('fileSize');
+    if (item.size > MAX_FILE_BYTES) throw new EditError('fileSize',{fileName:fileLabel(item.name)});
     total += item.size; if (item.type === 'image') images += item.size;
   }
   if (total > MAX_TOTAL_BYTES) throw new EditError('totalSize');
@@ -87,17 +88,25 @@ function orderedEditContent(parts, text, attachments) {
   if (remaining.size || textSegments.join('') !== text) throw new EditError('unsupported');
   return ordered;
 }
-async function prepareContent(items, source, api, check) {
+async function prepareContent(items, source, api, check, report) {
   const prepared = [];
   for (const item of items) {
     check();
     if (item.type !== 'image') { prepared.push(item); continue; }
-    const image = item.origin === 'original' ? await api.readImage(source,item.ref) : {
-      attachment:{ mediaType:item.mediaType,name:item.name }, data:new Uint8Array(await item.file.arrayBuffer()),
-    };
+    const fileName=fileLabel(item.name);
+    const image=await trackTransfer(report,{phase:'image',name:fileName},async()=>{
+      try {
+        if (item.origin==='original') return await api.readImage(source,item.ref);
+        return {attachment:{mediaType:item.mediaType,name:item.name},data:new Uint8Array(await item.file.arrayBuffer())};
+      } catch (error) {
+        if (error instanceof EditError) {error.fileName=fileName;throw error;}
+        if (item.origin==='new') throw new EditError('uploadUnreadable',{fileName});
+        throw error;
+      }
+    });
     check();
-    if (!(image.data instanceof Uint8Array) || image.data.byteLength !== item.size) throw new EditError('imageRead');
-    if (!IMAGE_TYPES.has(image.attachment?.mediaType)) throw new EditError('imageType');
+    if (!(image?.data instanceof Uint8Array) || image.data.byteLength !== item.size) throw new EditError('imageRead',{fileName});
+    if (!IMAGE_TYPES.has(image.attachment?.mediaType)) throw new EditError('imageType',{fileName});
     prepared.push({ type:'image',mediaType:image.attachment.mediaType,data:toBase64(image.data),...(image.attachment.name ? {name:image.attachment.name}:{}) });
   }
   return prepared;
@@ -108,13 +117,28 @@ export function createEditCoordinator(api) {
   function check() { if (lifetime.signal.aborted) throw new EditError('disposed'); }
   return {
     dispose() { lifetime.abort(); },
-    async save({sessionId,node,text,attachments=originalAttachments(node.data),parts,mode='branch',requestId}) {
+    async save({sessionId,node,text,attachments=originalAttachments(node.data),parts,mode='branch',requestId,onProgress}) {
       check();
       const restriction = editRestriction(node); if (restriction) throw new EditError(restriction);
       if (typeof text !== 'string' || (!text.trim() && !attachments.length)) throw new EditError('empty');
       if (text.length > MAX_TEXT_LENGTH) throw new EditError('tooLong');
       validateAttachments(attachments,node.data);
       const ordered = orderedEditContent(parts, text, attachments);
+      const count=ordered.filter(item=>item.type==='file' && item.origin==='new').length;
+      let index=0;
+      async function upload(targetId,item) {
+        const info={phase:'upload',index:++index,count,name:fileLabel(item.name),total:item.file.size};
+        try {
+          const receipt=await trackTransfer(onProgress,info,progress=>api.uploadFile(targetId,item.file,lifetime.signal,progress));
+          check();
+          if (typeof receipt?.receiptId!=='string' || !receipt.receiptId) throw new EditError('fileUpload',{reason:'uploadInvalidReceipt'});
+          return receipt.receiptId;
+        } catch (error) {
+          if (error instanceof EditError && error.code==='disposed') throw error;
+          const reason=error instanceof EditError && error.reason ? error.reason : uploadFailure(error);
+          throw new EditError('fileUpload',{fileName:info.name,index:info.index,count,reason});
+        }
+      }
       const messageId=node.data.messageId;
       if (busy.has(sessionId)) throw new EditError('duplicate');
       busy.add(sessionId); let childId, stage='prepare';
@@ -130,28 +154,32 @@ export function createEditCoordinator(api) {
               if (item.type==='text') content.push(item);
               else if (item.origin==='original') content.push({type:'original',index:item.index});
               else if (item.type==='file') {
-                const receipt=await api.uploadFile(sessionId,item.file,lifetime.signal);
-                content.push({type:'file',receiptId:receipt.receiptId});
+                content.push({type:'file',receiptId:await upload(sessionId,item)});
               } else {
-                const [image]=await prepareContent([item],source,api,check); content.push(image);
+                const [image]=await prepareContent([item],source,api,check,onProgress); content.push(image);
               }
             }
             check(); stage='current';
-            return await api.editCurrent({sourceId:sessionId,seq:node.data.seq,messageId,tail:plan.tail,requestId,content},lifetime.signal);
+            const images=content.some(block=>block.type==='image');
+            return await api.editCurrent({sourceId:sessionId,seq:node.data.seq,messageId,tail:plan.tail,requestId,content},lifetime.signal,images?onProgress:undefined);
           }
           const atSeq = api.resolveBoundary ? await api.resolveBoundary(sessionId, node.data.seq, lifetime.signal,messageId) : node.data.seq - 1;
           if (!Number.isSafeInteger(atSeq) || atSeq < 0 || atSeq >= node.data.seq) throw new EditError('unsupported');
-          const prepared=await prepareContent(ordered,source,api,check);
+          const prepared=await prepareContent(ordered,source,api,check,onProgress);
           check(); const latestReason=sessionRestriction(source.getSnapshot()); if (latestReason) throw new EditError(latestReason);
           stage='fork';
           // atSeq is inclusive; seq itself would retain the old prompt.
           const indexes = prepared.filter(item => item.type === 'file' && item.origin === 'original').map(item => item.index);
           let retainedReceipts;
           if (indexes.length && api.forkWithFiles) {
-            const branch = await api.forkWithFiles({sourceId:sessionId, seq:node.data.seq, messageId, atSeq, indexes}, lifetime.signal);
+            const branch=await trackTransfer(onProgress,{phase:'reuse',count:indexes.length},()=>
+              api.forkWithFiles({sourceId:sessionId,seq:node.data.seq,messageId,atSeq,indexes},lifetime.signal));
             if (typeof branch?.childId !== 'string' || !branch.childId || branch.childId===sessionId) throw new EditError('failed');
             childId = branch.childId;
             stage = 'attachments';
+            if (branch.error==='fileRead' && indexes.includes(branch.failedIndex)) {
+              throw new EditError('fileRead',{fileName:fileLabel(node.data.content[branch.failedIndex].attachment.name)});
+            }
             if (!Array.isArray(branch.receiptIds) || branch.receiptIds.length !== indexes.length
               || branch.receiptIds.some(id => typeof id !== 'string' || !id)) throw new EditError('fileRead');
             retainedReceipts = new Map(indexes.map((index, i) => [index, branch.receiptIds[i]]));
@@ -171,14 +199,16 @@ export function createEditCoordinator(api) {
               if (item.type!=='file') { content.push(item); continue; }
               let receiptId = item.origin === 'original' ? retainedReceipts?.get(item.index) : undefined;
               if (receiptId === undefined) {
-                const receipt = item.origin === 'original'
-                  ? await api.reuseFile({sourceId:sessionId,childId,seq:node.data.seq,messageId,index:item.index},lifetime.signal)
-                  : await api.uploadFile(childId,item.file,lifetime.signal);
-                receiptId = receipt.receiptId;
+                receiptId = item.origin === 'original'
+                  ? (await api.reuseFile({sourceId:sessionId,childId,seq:node.data.seq,messageId,index:item.index},lifetime.signal)).receiptId
+                  : await upload(childId,item);
               }
               check(); content.push({type:'file',receiptId});
             }
-            check(); stage='prompt'; await api.prompt(child,content,lifetime.signal);
+            check(); stage='prompt';
+            if (content.some(block=>block.type==='image')) {
+              await trackTransfer(onProgress,{phase:'message'},()=>api.prompt(child,content,lifetime.signal));
+            } else await api.prompt(child,content,lifetime.signal);
             return {childId,sourceId:sessionId,atSeq};
           });
         });
@@ -194,8 +224,10 @@ export function createEditCoordinator(api) {
 const CURRENT_REJECTIONS = new Set(['unsupported','subagent','stale','compacted','supplemental','latestOnly',
   'steeringCurrent','running','notReady','tooLong','imageSize','fileUpload','fileSize','imageModel','totalSize','empty','currentFailed']);
 export function nativeAdapter(ctx) {
-  async function exchange(path, request, signal) {
-    const response = await ctx.fileUpload.post({ path, body:new Blob([JSON.stringify(request)],{type:'application/json'}), headers:{'content-type':'application/json'}, signal });
+  async function exchange(path, request, signal, report) {
+    const body=new Blob([JSON.stringify(request)],{type:'application/json'});
+    const post=onProgress=>ctx.fileUpload.post({path,body,headers:{'content-type':'application/json'},signal,onProgress});
+    const response=report ? await trackTransfer(report,{phase:'message',total:body.size},post) : await post();
     return {status:response.status, result:JSON.parse(response.body)};
   }
   async function post(path, request, signal) {
@@ -205,9 +237,9 @@ export function nativeAdapter(ctx) {
   }
   return {
     planCurrent(sourceId,seq,signal,messageId) { return post('api/dsh-inline-edit/plan',{sourceId,seq,messageId,mode:'current'},signal); },
-    async editCurrent(request,signal) {
+    async editCurrent(request,signal,report) {
       let reply;
-      try { reply=await exchange('api/dsh-inline-edit/current',request,signal); }
+      try { reply=await exchange('api/dsh-inline-edit/current',request,signal,report); }
       catch { throw new EditError('currentUncertain'); }
       const {status,result}=reply;
       if (status===200 && result?.ok===true && result.value?.accepted===true && result.value.sessionId===request.sourceId) {
@@ -242,9 +274,15 @@ export function nativeAdapter(ctx) {
       if (!result.ok) throw new EditError('imageRead');
       return result.value;
     },
-    async uploadFile(childId,file,signal) {
-      const result=await ctx.fileUpload.upload(childId,file,file.name || undefined,signal);
-      if (!result.ok || !result.value?.receiptId) throw new EditError('fileUpload'); return result.value;
+    async uploadFile(childId,file,signal,onProgress) {
+      let result;
+      try { result=await ctx.fileUpload.upload(childId,file,file.name || undefined,signal,onProgress); }
+      catch (error) { throw new EditError('fileUpload',{reason:signal?.aborted?'uploadCancelled':uploadFailure(error)}); }
+      if (result?.ok===false) throw new EditError('fileUpload',{reason:uploadFailure(result.error)});
+      if (result?.ok!==true || typeof result.value?.receiptId!=='string' || !result.value.receiptId) {
+        throw new EditError('fileUpload',{reason:'uploadInvalidReceipt'});
+      }
+      return result.value;
     },
     async reuseFile(request,signal) {
       // DSH rc.3's public FileUploadRuntime.post uses the authenticated desktop/browser carrier.

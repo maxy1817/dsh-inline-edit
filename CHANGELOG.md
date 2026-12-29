@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Show the current file, its position and byte progress in both edit modes. Keep the uploading state visible across message remounts and wait for the host receipt before reporting acceptance.
+- Identify the affected file and explain upload failures without showing raw paths, receipts or server responses. Keep unsent edits and existing branch recovery available.
+- Distinguish reading images, reusing branch attachments and sending media. Use an indeterminate bar when the host cannot report bytes.
+
 ## 0.6.0
 
 - Regenerate directly from a sent message using the native refresh action next to Edit. Keep original text, images and files in order and respect the configured destination.

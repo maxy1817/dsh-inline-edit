@@ -124,6 +124,81 @@ test('file upload failure retains child recovery identity without sending prompt
  await assert.rejects(f.save({attachments:[newAttachment(new File(['x'],'x.txt'),'new:1')]}),e=>e.childId==='child'&&e.stage==='attachments');
  assert.equal(f.calls.some(x=>x[0]==='prompt'),false);
 });
+for (const mode of ['branch','current']) {
+ test(mode+' reports only new file uploads in message order and ignores late progress',async()=>{
+  const f=fixture([text,file,image]),progress=[],uploads=[];
+  const [oldFile,oldImage]=originalAttachments(f.node.data);
+  const a=newAttachment(new File(['abc'],'A.csv'),'new:a');
+  const b=newAttachment(new File(['12345'],'B.csv'),'new:b');
+  const png=newAttachment(new File(['img'],'new.png',{type:'image/png'}),'new:png');
+  const parts=[text,...[oldImage,b,oldFile,png,a].map(({key})=>({type:'attachment',key}))];
+  f.api.planCurrent=async()=>({tail:4});
+  f.api.editCurrent=async request=>{f.calls.push(['current',request.sourceId,request.content]);};
+  let reportFirst;
+  f.api.uploadFile=nativeAdapter({fileUpload:{upload:async(id,body,name,signal,report)=>{
+   uploads.push([id,name,body.size,signal instanceof AbortSignal]);
+   reportFirst?.({loaded:4});
+   report({loaded:1});
+   // A host may resolve the first receipt before its remaining byte callbacks arrive.
+   if (name==='B.csv') reportFirst=report;
+   else report({loaded:body.size,total:body.size});
+   return {ok:true,value:{receiptId:'receipt-'+name}};
+  }}}).uploadFile;
+  await f.save({mode,text:text.text,attachments:[a,b,png,oldFile,oldImage],parts,onProgress:event=>progress.push(event)});
+  reportFirst({loaded:5});
+  const target=mode==='branch'?'child':'source';
+  assert.deepEqual(uploads,[[target,'B.csv',5,true],[target,'A.csv',3,true]]);
+  const first={phase:'upload',index:1,count:2,name:'B.csv',total:5};
+  const second={phase:'upload',index:2,count:2,name:'A.csv',total:3};
+  assert.deepEqual(progress.filter(event=>event?.phase==='upload'),[
+   {...first,loaded:null},{...first,loaded:1},
+   {...second,loaded:null},{...second,loaded:1},{...second,loaded:3},
+  ]);
+  assert.equal(progress.at(-1),null);
+  const submitted=f.calls.find(([action])=>action===(mode==='branch'?'prompt':'current'))[2];
+  assert.deepEqual([submitted[2].receiptId,submitted[5].receiptId],['receipt-B.csv','receipt-A.csv']);
+ });
+ test(mode+' stops on the rejected file without exposing host details or a previous receipt',async()=>{
+  const f=fixture(),uploads=[],progress=[];
+  const attachments=['A.csv','C:/private/B.csv','C.csv'].map(name=>newAttachment(new File(['abc'],name),name));
+  f.api.planCurrent=async()=>({tail:4});
+  f.api.editCurrent=async()=>{f.calls.push(['current']);};
+  f.api.uploadFile=nativeAdapter({fileUpload:{upload:async(id,body)=>{
+   uploads.push(body.name);
+   if (body.name==='A.csv') return {ok:true,value:{receiptId:'private-receipt'}};
+   return {ok:false,error:{code:'unknown',message:'C:/private/B.csv private-receipt'}};
+  }}}).uploadFile;
+  await assert.rejects(f.save({mode,attachments,onProgress:event=>progress.push(event)}),error=>{
+   assert.equal(error.code,'fileUpload');assert.equal(error.fileName,'B.csv');
+   assert.equal(error.index,2);assert.equal(error.count,3);
+   assert.equal(error.reason,'uploadRejected');
+   assert.equal(error.childId,mode==='branch'?'child':undefined);
+   assert.doesNotMatch(error.message+JSON.stringify({error,progress}),/C:\/private|private-receipt/);
+   return true;
+  });
+  assert.deepEqual(uploads,['A.csv','C:/private/B.csv']);
+  assert.equal(f.calls.some(([action])=>action==='prompt'||action==='current'),false);
+ });
+}
+test('native uploads distinguish size limits, network errors, cancellation and missing receipts',async()=>{
+ const cases=[
+  [new Error('file upload transport failed with HTTP 413'),'uploadTooLarge'],
+  [{ok:false,error:{code:'session/attachment-invalid',details:{reason:'FILE_TOO_LARGE'}}},'uploadTooLarge'],
+  [{ok:false,error:{code:'session/attachment-invalid',details:{reason:'ATTACHMENT_WRITE_FAILED'}}},'uploadWrite'],
+  [{ok:false,error:{code:'session/attachment-invalid',details:{reason:'ATTACHMENT_CORRUPT'}}},'uploadCorrupt'],
+  [{ok:false,error:{code:'session/attachment-invalid',details:{reason:'ATTACHMENT_NOT_FOUND'}}},'uploadUnreadable'],
+  [{ok:false,error:{code:'gateway/internal'}},'uploadServer'],
+  [new Error('background upload transport failed'),'uploadNetwork'],
+  [new DOMException('Upload aborted','AbortError'),'uploadCancelled'],
+  [{ok:true,value:{}},'uploadInvalidReceipt'],
+ ];
+ for (const [result,reason] of cases) {
+  const f=fixture();
+  f.api.uploadFile=nativeAdapter({fileUpload:{upload:async()=>{if (result instanceof Error) throw result;return result;}}}).uploadFile;
+  await assert.rejects(f.save({attachments:[newAttachment(new File(['a'],'A.csv'),'new:a')]}),
+   {code:'fileUpload',reason,fileName:'A.csv',childId:'child'});
+ }
+});
 test('ambiguous prompt error is attempted once, with child recovery',async()=>{
  const f=fixture();let count=0;f.api.prompt=async()=>{count++;throw Error('connection');};
  await assert.rejects(f.save(),e=>e.childId==='child'&&e.stage==='prompt');assert.equal(count,1);
@@ -135,6 +210,17 @@ test('plugin disposal between fork and prompt prevents prompt',async()=>{
 });
 test('skills and references are explicitly refused, never silently omitted',()=>{
  const f=fixture();assert.equal(editRestriction({...f.node,data:{...f.node.data,skillNames:['test']}}),'references');
+});
+test('current media progress measures the posted body and never treats uploaded bytes as acceptance',async()=>{
+ const events=[];let size,late;
+ const api=nativeAdapter({fileUpload:{post:async({body,onProgress})=>{
+  size=body.size;late=onProgress;onProgress({loaded:size});throw Error('lost reply');
+ }}});
+ const request={sourceId:'source',content:[{type:'text',text:'说明'},{type:'image',data:'YQ==',mimeType:'image/png'}]};
+ await assert.rejects(api.editCurrent(request,new AbortController().signal,event=>events.push(event)),{code:'currentUncertain'});
+ assert.equal(size,Buffer.byteLength(JSON.stringify(request)));
+ late({loaded:size});
+ assert.deepEqual(events,[{phase:'message',total:size,loaded:null},{phase:'message',total:size,loaded:size},null]);
 });
 test('current adapter confirms only explicit acceptance for the requested session',async()=>{
  const request={sourceId:'source'},signal=new AbortController().signal;
