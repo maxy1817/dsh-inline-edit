@@ -1,12 +1,14 @@
 # dsh-inline-edit
 
+**One-click regeneration.** Hover over a sent message and use the circular arrow next to the pencil to resend the original text, images and files in order. The tooltip shows whether the reply is regenerated here or in a new branch. Earlier main messages always use a new branch. A saved draft blocks in-place regeneration until you send or discard the draft. Branch retries preserve the draft and use the sent message. Forks that would replay queued instructions are blocked before creation.
+
 The editor's information icon retains DSH's native Tooltip styling and interactions and shows only “Regenerate in this conversation” or “Regenerate in a new branch.” Short hints for attachments, mode and message actions sit centered 8px below their own button. Hover and focus are supported; clicking the mode hint pins it. The mode is fixed when the editor opens; details remain in Settings.
 
 Long edit restrictions align with the button's right edge below it, rather than moving past the timestamp and the whole action row. Hints shift within viewport margins and flip sides when space or controls within the message require it. Crowded layouts keep hints visible with minimal overlap. The clock shows time today, month/day on other dates, and the year across years, updating at local midnight. Clicking an unavailable edit action adds no inline notice; submission failures and uncertain outcomes remain visible.
 
 Action hints use the concise “Copy,” “Edit” and “Attach files,” while accessible control labels retain their full wording. The latest-message restriction is shorter. Hovering or keyboard-focusing the clock reveals the full local date, year and time including seconds. Pointer copying releases button focus so the action row can hide when the pointer leaves; keyboard copying keeps focus. Clipboard errors remain visible.
 
-**0.5.0** supports DSH 0.4.0-rc.1. Inline edits use the host message ID and verify the session and message state before submitting. See [Validation](docs/VALIDATION.md) for test coverage.
+**0.6.0** supports DSH 0.4.0-rc.1 and rc.2. Inline edits use the host message ID and verify the session and message state before submitting. See [Validation](docs/VALIDATION.md) for test coverage.
 
 Native inline message editing for DeepSeek Harness. Change text, attachments, or both, with Cancel and Send buttons, native icons and theme tokens.
 
@@ -23,12 +25,12 @@ Steering and queued input submitted during generation are excluded, even when la
 
 ## Installation
 
-This release targets **DSH 0.4.0-rc.1**. For DSH 0.3.0, use [plugin 0.4.0](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.4.0). For DSH 0.2.x, use [plugin 0.3.2](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.3.2).
+This release targets **DSH 0.4.0-rc.1 and rc.2**. For DSH 0.3.0, use [plugin 0.4.0](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.4.0). For DSH 0.2.x, use [plugin 0.3.2](https://github.com/maxy1817/dsh-inline-edit/releases/tag/v0.3.2).
 
-Download the [0.5.0 plugin package](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.5.0/dsh-inline-edit-0.5.0.tgz).
+Download the [0.6.0 plugin package](https://github.com/maxy1817/dsh-inline-edit/releases/download/v0.6.0/dsh-inline-edit-0.6.0.tgz).
 
 ~~~sh
-dsh plugin --profile desktop add ./dsh-inline-edit-0.5.0.tgz
+dsh plugin --profile desktop add ./dsh-inline-edit-0.6.0.tgz
 ~~~
 
 Use web instead of desktop for a Web profile. If dsh is not on PATH, use the full path to resources/runtime/cli/bin/dsh.cmd inside the desktop installation. Restart DSH. The plugin is listed in the [awesome-dsh-plugin catalog](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin); marketplace versions follow its tarball URL after an update is merged and the index refreshes. It is not published to npm. Install from a GitHub Release asset or a marketplace.
@@ -63,7 +65,7 @@ Limits: 32 attachments, 64 MiB each, 128 MiB total, 20 MiB images, 200,000 chara
 
 ## Development
 
-From the source repository (not an unpacked distribution tarball), with Node.js 24.9+:
+From the source repository (not an unpacked distribution tarball), with Node.js ^24.22.3 or >=26.13.1:
 
 ~~~sh
 npm ci

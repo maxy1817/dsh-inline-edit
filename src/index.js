@@ -9,7 +9,7 @@ export const Config = z.object({mode:z.union(['branch','current']).default('bran
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_RETAINED_FILES = 32;
 const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
-export function editBoundary(events, seq) {
+function candidateBoundary(events, seq) {
   const target = events[seq];
   if (target?.seq !== seq || target.type !== 'user/message' || target.data.source?.kind !== 'user' || target.data.source.principal!==undefined
     || hasLinkedContext(events,seq)) throw new Error('invalid-message');
@@ -33,6 +33,19 @@ export function editBoundary(events, seq) {
     }
   }
   return seq - 1;
+}
+export function editBoundary(events, seq) {
+  const cut = candidateBoundary(events, seq);
+  // Forks inherit both inbox queues through the inclusive cut. A later claim
+  // can leave the source idle while a child would still run the old prompt.
+  // DSH records normalized counts for claims, cancellations and replacements.
+  let pending = 0;
+  for (let i = 0; i <= cut; i++) {
+    const {type, data} = events[i];
+    if (type === 'agent/inbox/spliced') pending += data.inserted.length - (data.removedCount ?? 0);
+  }
+  if (pending !== 0) throw Object.assign(new Error('queuedBranch'), {editCode:'queuedBranch'});
+  return cut;
 }
 function branchBoundary(observed, {sourceId, seq, messageId}) {
   // SessionQuery owns the source identity; a valid destination does not make a

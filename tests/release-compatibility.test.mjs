@@ -26,9 +26,9 @@ function assertAcceptsRequirements(requirements) {
  assert.deepEqual(rejected,[],'published requirements reject supported host packages');
 }
 
-test('published requirements accept the current DSH 0.4.0-rc.1 host',()=>{
+for(const version of ['0.4.0-rc.1','0.4.0-rc.2']) test('published requirements accept DSH '+version,()=>{
  assertAcceptsRequirements([
-  ...hostRequirements.map(([field,range])=>[field,range,'0.4.0-rc.1']),
+  ...hostRequirements.map(([field,range])=>[field,range,version]),
   ['peerDependencies.@deepseek-ai/schemastery',pkg.peerDependencies?.['@deepseek-ai/schemastery'],'3.21.0'],
   ['peerDependencies.zod',pkg.peerDependencies?.zod,'4.6.6'],
  ]);

@@ -118,6 +118,10 @@ test('history bridge preserves competing message priorities and releases owned s
  const late=slots.register({name:'conversation.chat.node',key:'steering',priority:-10},Native);
  await Promise.resolve();assert.equal(slots.entries('dsh-inline-edit.node').length,4);
  late();await Promise.resolve();assert.equal(slots.entries('dsh-inline-edit.node').length,3);
+ const tail=slots.register({name:'conversation.chat.node',key:'turn-tail'},Native);
+ await Promise.resolve();
+ assert.ok(slots.entries('dsh-inline-edit.node').some(entry=>entry.options.key==='turn-tail'));
+ tail();await Promise.resolve();
  bridge();history();assert.equal(slots.entries('dsh-inline-edit.node').length,0);
  assert.equal(slots.entries('conversation.chat.user-actions').length,1);
  flowDispose();rootDispose();
@@ -368,6 +372,55 @@ for (const mode of ['branch','current']) test(`opening and resending keeps text 
  assert.equal(calls.length,1);
  assert.equal(calls[0].mode,mode);
  assert.deepEqual(calls[0].parts,[content[0],{type:'attachment',key:calls[0].attachments[0].key},content[2]]);
+});
+for (const mode of ['current','branch']) test('one click regenerates the original ordered message in '+mode,async()=>{
+ const image={type:'image',attachment:{attachmentId:'image',name:'A.png',bytes:3,mediaType:'image/png'}};
+ const content=[{type:'text',text:' 先看'},image,{type:'text',text:'再读'},node.data.content[1],{type:'text',text:'\n总结 '}];
+ const opened=[],calls=[];
+ await mount({mode,latestSeq:3,node:{...node,data:{...node.data,content,messageId:'retry-1'}},
+  openSession:id=>opened.push(id),coordinator:{save:async args=>{calls.push(args);return mode==='branch'?{childId:'fork'}:{sessionId:args.sessionId};}}});
+ assert.ok(button('重新生成').querySelector('svg'));
+ assert.match(button('重新生成').getAttribute('aria-description'),mode==='branch'?/新分支/:/当前对话/);
+ await click('重新生成');
+ assert.equal(editor(),null);assert.equal(calls.length,1);
+ const [action]=calls;
+ assert.equal(action.mode,mode);assert.ok(action.requestId);assert.equal(action.node.data.messageId,'retry-1');
+ assert.equal(action.text,' 先看再读\n总结 ');
+ assert.deepEqual(action.attachments.map(a=>a.ref),[image.attachment,content[3].attachment]);
+ assert.deepEqual(action.parts,[content[0],{type:'attachment',key:action.attachments[0].key},content[2],{type:'attachment',key:action.attachments[1].key},content[4]]);
+ assert.deepEqual(opened,mode==='branch'?['fork']:[]);
+});
+test('one-click regeneration uses the original of an older message and preserves a parked draft',async()=>{
+ const props={sessionId:'parked-retry',mode:'current',latestSeq:3};
+ await mount(props);await click('编辑消息');await type('未发送的内容');
+ const guarded=await mount(props);await click('重新生成');assert.equal(guarded.length,0);
+ const calls=await mount({...props,latestSeq:8});await click('重新生成');
+ assert.equal(calls.length,1);assert.equal(calls[0].mode,'branch');assert.equal(calls[0].text,'原消息');
+ await click('在新分支编辑');assert.equal(editor().value,'未发送的内容');assert.ok(attachmentToken('old.txt'));
+});
+test('one-click retry keeps pending and unknown current requests locked across remounts',async()=>{
+ let reject;let count=0;
+ const props={sessionId:'quick-locked',mode:'current',latestSeq:3,coordinator:{save(){count++;return new Promise((_,fail)=>{reject=fail;});}}};
+ await mount(props);
+ await act(async()=>{button('重新生成').click();button('重新生成').click();button('编辑消息').click();});
+ assert.equal(editor(),null);assert.equal(count,1);
+ await mount(props);await click('重新生成');assert.equal(count,1);
+ await act(async()=>reject({code:'currentUncertain'}));
+ await mount(props);await click('重新生成');assert.equal(count,1);assert.ok(button('我已检查提交结果'));
+});
+test('an attachment-only original can retry a known rejection without opening the editor',async()=>{
+ const calls=[];const props={node:{...node,data:{...node.data,content:[node.data.content[1]]}},mode:'current',latestSeq:3,
+  coordinator:{save:async args=>{calls.push(args);if(calls.length===1)throw {code:'running'};return {sessionId:args.sessionId};}}};
+ await mount(props);await click('重新生成');assert.match(document.body.textContent,/等待当前回答/);
+ await click('重新生成');assert.equal(calls.length,2);assert.notEqual(calls[0].requestId,calls[1].requestId);
+ assert.equal(calls[1].text,'');assert.equal(calls[1].attachments[0].ref.name,'old.txt');assert.equal(editor(),null);
+});
+test('regeneration respects unavailable settings, unsupported content, busy sessions and pending input',async()=>{
+ for(const override of [{settingsReady:false},{node:{...node,data:{...node.data,skillNames:['skill']}}},
+  {useSession:()=>({openState:'open',running:true})},{useSession:()=>({openState:'open',pendingSubmissions:[{}]})}]){
+  const calls=await mount(override);await click('重新生成');assert.equal(calls.length,0);assert.equal(editor(),null);
+ }
+ await mount({mode:'current',supplemental:true,latestSeq:8});assert.equal(button('重新生成'),undefined);
 });
 test('moving an attachment updates the parts even when the text is unchanged',async()=>{
  const content=[{type:'text',text:'先读'},node.data.content[1],{type:'text',text:'再总结'}];

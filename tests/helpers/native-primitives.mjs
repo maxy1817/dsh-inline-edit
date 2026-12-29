@@ -10,6 +10,7 @@ export async function buildNativePrimitives() {
   return build({
     stdin: {contents: `
       export {ImageLightbox} from './src/client/ImageLightbox.tsx';
+      export {IconRefreshOutlineRegular} from './src/client/icons/index.tsx';
       export {ReferenceChip} from './src/client/user-text.tsx';
       export {ShortcutKeys} from './src/client/ShortcutKeys.tsx';
       export {pointerModality} from './src/client/input-modality.ts';

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
+import { IconRefreshOutlineRegular, ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives';
 import { Tooltip } from './vendor/dsh-tooltip.js';
 import tooltipCss from './vendor/dsh-tooltip.css';
 import { contentView, originalAttachments, newAttachment, validateAttachments, editRestriction, sessionRestriction, createEditCoordinator, nativeAdapter, MAX_TEXT_LENGTH } from './core.js';
@@ -164,10 +164,20 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
   const editor = useRef(null), picker = useRef(null), pencil = useRef(null), mounted = useRef(true), copyTimer = useRef(undefined);
   const initialAttachmentOffset = useRef(null);
   const section = useRef(null), scrollAnchor = useRef(null);
-  const restriction = (uncertain?'currentUncertain':null) ?? (!settingsReady?settingsIssue ?? 'settingsLoading':null) ?? editRestriction(node) ?? sessionRestriction(snapshot)
-    ?? (!editing && draftState?.submitting ? 'duplicate' : null)
-    ?? (activeMode==='current' && supplementalMessage ? 'supplemental' : null)
-    ?? (activeMode==='current' && latestSeq!==data.seq ? latestSeq==null?'notReady':'latestOnly' : null);
+  const commonRestriction = (uncertain?'currentUncertain':null) ?? (!settingsReady?settingsIssue ?? 'settingsLoading':null) ?? editRestriction(node) ?? sessionRestriction(snapshot)
+    ?? (!editing && saving ? 'duplicate' : null);
+  function restrictionFor(targetMode) {
+    if (commonRestriction || targetMode!=='current') return commonRestriction;
+    if (supplementalMessage) return 'supplemental';
+    return latestSeq===data.seq ? null : latestSeq==null ? 'notReady' : 'latestOnly';
+  }
+  const restriction=restrictionFor(activeMode);
+  // A direct retry uses the displayed message and the live setting, never a parked draft.
+  const retryMode=olderMain ? 'branch' : mode;
+  const retryRestriction=restrictionFor(retryMode) ?? (draftState?.recoverId ? 'branchFailed' : null)
+    ?? (retryMode==='current' && draftState ? 'draftPending' : null)
+    ?? (!hasCopyText && !view.attachments.length ? 'empty' : null);
+  const retryHint=retryRestriction ? t[retryRestriction] : retryMode==='current' ? t.regenerateCurrent : t.branchMode;
   const facts = useMemo(() => ({ ...(data.referenceLabels ? { sessionLabels: data.referenceLabels } : {}), ...(data.skillNames ? { skillNames: data.skillNames } : {}) }), [data.referenceLabels, data.skillNames]);
   const references = useMemo(() => referenceEditing ? collectFileReferences(draft,evaluateUserText,facts) : [], [referenceEditing,draft,evaluateUserText,facts]);
 
@@ -230,31 +240,36 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
     writeDraft(pending,next);
     setOpenedChild(null); setError(null); setEditing(true);
   }
-  async function save() {
-    const current=readDraft();
-    if (!current || current.submitting || current.recoverId || recoverId || uncertain) return;
-    if (restriction) { setError(t[restriction]); return; }
+  async function save(original=false) {
+    const saved=readDraft();
+    if (saved?.submitting || saved?.recoverId || readRequest()) return;
+    const targetMode=original ? retryMode : activeMode;
+    if (original && (retryRestriction || (saved && targetMode==='current'))) return;
+    if (!original && (!saved || recoverId)) return;
+    if (!original && restriction) { setError(t[restriction]); return; }
+    const current=original ? initialDraft(data,view.text,targetMode,[]) : saved;
     if (!current.text.trim() && !current.attachments.length) { setError(t.empty); return; }
     const requestId=crypto.randomUUID();
     const submission={...current,submitting:true};
     writeDraft(pending,submission);
-    if (activeMode==='current') writePending(pending,requestId);
+    if (targetMode==='current') writePending(pending,requestId);
+    if (original) setOpenedChild(null);
     setError(null);
     let result;
     try {
-      result=await coordinator.save({sessionId,node,text:current.text,attachments:current.attachments,parts:current.parts,mode:activeMode,requestId});
+      result=await coordinator.save({sessionId,node,text:current.text,attachments:current.attachments,parts:current.parts,mode:targetMode,requestId});
     } catch (failure) {
-      if (readDraft()===submission) writeDraft(pending,{...current,recoverId:failure.childId});
+      if (readDraft()===submission) writeDraft(pending,failure.childId ? {...(saved ?? current),recoverId:failure.childId} : saved);
       if (failure.code!=='currentUncertain') writePending(pending,null);
-      if (mounted.current) setError(t[failure.code] ?? (activeMode==='current'?t.currentFailed:t.failed));
+      if (mounted.current) setError(t[failure.code] ?? (targetMode==='current'?t.currentFailed:t.failed));
       return;
     }
-    if (readDraft()===submission) writeDraft(pending,null);
+    if (readDraft()===submission) writeDraft(pending,original ? saved : null);
     writePending(pending,null);
     if (!mounted.current) return;
     setEditing(false);
     if (!result.childId) return;
-    // A successful submission clears the draft even if navigation fails.
+    // Keep a way to inspect the branch if navigation fails.
     setOpenedChild(result.childId);
     try { await openSession(result.childId); }
     catch { if (mounted.current) setError(t.branchFailed); return; }
@@ -369,6 +384,13 @@ export function EditableMessage({ node, sessionId, useSession, renderFactorySlot
           <button type="button" className="dsh-ie-icon" aria-label={copied ? t.copied : t.copy} onClick={event => { void copy(); if (event.detail > 0) event.currentTarget.blur(); }}><Icon kind={copied ? 'check' : 'copy'}/></button>
         </Tooltip>}
         {nativeMessageSlots && data.messageId && renderSlot('conversation.chat.user-actions',{messageId:data.messageId})}
+        {!(mode==='current' && supplementalMessage) && <Tooltip label={saving ? t.saving : retryHint} side="bottom" align={retryRestriction ? 'end' : 'center'} portal maxWidth={280} delayMs={220}>
+          <button type="button" className="dsh-ie-icon" aria-label={t.regenerate} aria-description={retryHint} aria-disabled={!!retryRestriction}
+            onKeyDown={event=>{ if (event.repeat && event.key==='Enter') event.preventDefault(); }}
+            onClick={event=>{ if (event.detail<2 && !retryRestriction) void save(true); }}>
+            <IconRefreshOutlineRegular size={16}/>
+          </button>
+        </Tooltip>}
         {!(mode==='current' && supplementalMessage) && <Tooltip label={restriction ? t[restriction] : branchEntry ? t.editInBranch : t.editHint} side="bottom" align={restriction ? 'end' : 'center'} portal maxWidth={280} delayMs={220}>
           <button type="button" ref={pencil} className="dsh-ie-icon" aria-label={branchEntry ? t.editInBranch : t.edit} aria-disabled={!!restriction} aria-description={restriction ? t[restriction] : undefined}
             onClick={beginEdit}><Icon kind="edit"/></button>

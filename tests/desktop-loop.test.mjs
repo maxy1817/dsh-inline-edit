@@ -32,6 +32,38 @@ test('an unavailable projection must prevent editing and automatic recovery from
  await assert.rejects(apply({inject(){},sessionProjections:{async register(){if(++registered===2)throw failure;}},
   on(){assert.fail('listener too early');},effect(){assert.fail('route too early');}}),e=>e===failure);
 });
+test('an idle source may still have a queued prompt at the branch cut',{timeout:18000},async()=>{
+ assert.equal(process.env.DSH_IE_TEST_TRACE,undefined);
+ const ctx=new Context();
+ try {
+  await mountAgentLoopTestDependencies(ctx);
+  assert.equal(ctx.get('sessionPersistence'),undefined);
+  const message=text=>createUserMessage({source:{kind:'user',rpcId:randomUUID()},content:[txt(text)]});
+  const first=message('FIRST'),queued=message('QUEUED'),calls=[];
+  ctx.on('llm/stream',(opts,next)=>{
+   calls.push(opts.messages.filter(m=>m.source?.kind==='user').map(m=>m.id));
+   if(calls.length===1)agent.followup(queued);
+   return next();
+  });
+  provider.apply(ctx);
+  const harness=await mountAgentLoopTestHarness(ctx),agentOptions={provider:'inline-edit-test',model:'offline'};
+  const agent=await harness.create('local-inline-queued',agentOptions),s=agent.session;
+  agent.followup(first);await agent.whenIdle();
+  assert.deepEqual(calls,[[first.id],[first.id,queued.id]]);
+  assert.equal(agent.inbox.nextTurn.length,0);
+  const events=s.snapshotEvents(),userSeq=m=>events.find(e=>e.type==='user/message'&&e.data.id===m.id).seq;
+  assert.throws(()=>editBoundary(events,userSeq(queued)),{editCode:'queuedBranch'});
+  // A first admission at seq 0 has no earlier event. The pre-body cut is safe
+  // once the real inbox has consumed it, even though later turns queued work.
+  const at=editBoundary(events,userSeq(first));
+  const data=await s.readonlyView().fork('local-inline-first',{at});
+  const {agent:child}=await ctx.agents.createFromData(data,{agentOptions});
+  assert.equal(child.inbox.nextTurn.length+child.inbox.nextStep.length,0);
+  const replacement=message('REPLACEMENT');
+  child.followup(replacement);await child.whenIdle();
+  assert.equal(calls.length,3);assert.deepEqual(calls.at(-1),[replacement.id]);
+ } finally {await ctx.fiber.dispose();}
+});
 test('Desktop Cordis, AgentLoop, Inbox, Session, projection frames, fork and strict codec replay use memory only',{timeout:18000},async()=>{
  assert.equal(process.env.DSH_IE_TEST_TRACE,undefined);
  const ctx=new Context(),replay=new Context();

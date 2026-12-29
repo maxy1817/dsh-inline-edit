@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Regenerate directly from a sent message using the native refresh action next to Edit. Keep original text, images and files in order and respect the configured destination.
+- Preserve parked drafts on branch retries and block in-place retries that would discard a draft. Share the pending-request guard with inline editing.
+- Stop a fork before creation if its history would replay queued input.
+- Update the development and test dependencies to DSH 0.4.0-rc.2 and retain support for rc.1.
+
 ## 0.5.0
 
 - Support DSH 0.4.0-rc.1 with Cordis 4.3 and Schemastery 3.21. The desktop and marketplace can load the plugin again on this host.

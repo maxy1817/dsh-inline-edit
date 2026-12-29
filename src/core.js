@@ -219,7 +219,10 @@ export function nativeAdapter(ctx) {
     },
     async resolveBoundary(sourceId, seq, signal,messageId) {
       try { return (await post('api/dsh-inline-edit/plan', {sourceId,seq,messageId}, signal)).atSeq; }
-      catch { throw new EditError('failed'); }
+      catch (error) {
+        if (error instanceof EditError && error.code==='queuedBranch') throw error;
+        throw new EditError('failed');
+      }
     },
     using(id,operation) { return ctx.sessions.using(id,{source:'controllerOperation'},async reference => operation((await reference.ready).session)); },
     fork(sessionId,atSeq) { return ctx.sessions.fork({sessionId,atSeq,increaseTitle:false,allowMigration:false}); },
